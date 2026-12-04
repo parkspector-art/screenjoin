@@ -133,7 +133,11 @@
       margin-left: 2px;
       cursor: pointer;
     }
-  </style>
+      @keyframes swipeInLeft { from { opacity: .35; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+    @keyframes swipeInRight { from { opacity: .35; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+    #main-content.swipe-in-left { animation: swipeInLeft .22s ease-out; }
+    #main-content.swipe-in-right { animation: swipeInRight .22s ease-out; }
+</style>
 </head>
 <body class="flex justify-center items-start min-h-screen">
   <!-- 모바일 앱 셸 -->
@@ -175,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-h';
+    const APP_VERSION = '2026.12.05-i';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1507,6 +1511,61 @@
       saveState();
       renderAll();
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // 좌우 스와이프로 하단 탭 이동 (조인 찾기 → 지도로 찾기 → 방 만들기 → 내 조인/채팅 → 마이페이지)
+    const SWIPE_TAB_ORDER = ['feed', 'map', 'create', 'myjoins', 'profile'];
+    function swipeBlockedTarget(el) {
+      for (let n = el; n && n !== document.body; n = n.parentElement) {
+        if (n.nodeType !== 1) continue;
+        const tag = n.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || n.isContentEditable) return true;
+        if (n.hasAttribute('data-no-swipe')) return true;
+        if (n.scrollWidth > n.clientWidth + 2) {
+          const ox = getComputedStyle(n).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;
+        }
+        if (n.id === 'main-content') break;
+      }
+      return false;
+    }
+    function setupTabSwipe() {
+      const mainEl = document.getElementById('main-content');
+      if (!mainEl) return;
+      let sx = 0, sy = 0, st = 0, tracking = false;
+      mainEl.addEventListener('touchstart', (e) => {
+        tracking = false;
+        if (e.touches.length !== 1) return;
+        if (swipeBlockedTarget(e.target)) return;
+        const t = e.touches[0];
+        sx = t.clientX; sy = t.clientY; st = Date.now();
+        tracking = true;
+      }, { passive: true });
+      mainEl.addEventListener('touchmove', (e) => {
+        if (tracking && e.touches.length !== 1) tracking = false;
+      }, { passive: true });
+      mainEl.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
+      mainEl.addEventListener('touchend', (e) => {
+        if (!tracking) return;
+        tracking = false;
+        const t = e.changedTouches[0];
+        const dx = t.clientX - sx, dy = t.clientY - sy;
+        if (Date.now() - st > 700) return;
+        if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+        const sel = window.getSelection && window.getSelection();
+        if (sel && String(sel).length > 0) return;
+        const idx = SWIPE_TAB_ORDER.indexOf(state.activeTab);
+        const cur = idx < 0 ? 0 : idx;
+        const next = dx < 0 ? cur + 1 : cur - 1;
+        if (next < 0 || next >= SWIPE_TAB_ORDER.length) return;
+        switchTab(SWIPE_TAB_ORDER[next]);
+        mainEl.classList.remove('swipe-in-left', 'swipe-in-right');
+        void mainEl.offsetWidth;
+        mainEl.classList.add(dx < 0 ? 'swipe-in-left' : 'swipe-in-right');
+      }, { passive: true });
+      mainEl.addEventListener('animationend', () => {
+        mainEl.classList.remove('swipe-in-left', 'swipe-in-right');
+      });
     }
 
     function openStorePickerModal(onPickStore) {
@@ -6689,6 +6748,7 @@
     window.addEventListener('DOMContentLoaded', () => {
       renderAll();
       startPartnerRotation();
+      setupTabSwipe();
       const headerRight = document.getElementById('header-right-status');
       if (headerRight) {
         headerRight.addEventListener('click', (e) => {
