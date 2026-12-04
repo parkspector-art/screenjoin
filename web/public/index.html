@@ -96,6 +96,43 @@
       animation: pulseRing 2s infinite;
       pointer-events: none;
     }
+    /* 날짜/시간 입력칸: 안드로이드 WebView·다크모드에서도 숫자가 잘 보이도록 */
+    input[type="date"], input[type="time"], input[type="datetime-local"] {
+      -webkit-appearance: none;
+      appearance: none;
+      color-scheme: light;
+      background-color: #FFFFFF;
+      color: #142B59;
+      -webkit-text-fill-color: #142B59;
+      opacity: 1;
+      min-width: 0;
+      min-height: 2.5rem;
+      line-height: 1.4;
+      display: block;
+    }
+    input[type="date"]::-webkit-date-and-time-value,
+    input[type="time"]::-webkit-date-and-time-value,
+    input[type="datetime-local"]::-webkit-date-and-time-value {
+      text-align: left;
+      min-height: 1.4em;
+      color: #142B59;
+      -webkit-text-fill-color: #142B59;
+    }
+    input[type="date"]::-webkit-datetime-edit,
+    input[type="date"]::-webkit-datetime-edit-fields-wrapper,
+    input[type="date"]::-webkit-datetime-edit-year-field,
+    input[type="date"]::-webkit-datetime-edit-month-field,
+    input[type="date"]::-webkit-datetime-edit-day-field,
+    input[type="date"]::-webkit-datetime-edit-text {
+      color: #142B59;
+      -webkit-text-fill-color: #142B59;
+      padding: 0;
+    }
+    input[type="date"]::-webkit-calendar-picker-indicator {
+      opacity: 0.7;
+      margin-left: 2px;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body class="flex justify-center items-start min-h-screen">
@@ -138,7 +175,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-g';
+    const APP_VERSION = '2026.12.05-h';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -3388,7 +3425,7 @@
               </div>
 
               <div class="grid grid-cols-2 gap-2">
-                <input id="draft-tee-date" type="date" value="${escapeHTML(d.teeDate)}" class="rounded-xl border border-navy-100 px-3 py-2 text-xs font-semibold text-navy-900" />
+                <input id="draft-tee-date" type="date" value="${escapeHTML(d.teeDate)}" class="w-full min-w-0 rounded-xl border border-navy-100 bg-white px-2 py-2 text-xs font-semibold text-navy-900" />
                 <select id="draft-tee-time" class="rounded-xl border border-navy-100 px-3 py-2 text-xs font-semibold text-navy-900 bg-white">
                   ${generateTimeOptions(d.teeTime)}
                 </select>
@@ -4831,7 +4868,7 @@
                 <div class="grid grid-cols-2 gap-2">
                   <div>
                     <label class="block font-bold text-navy-900 mb-1">티업 날짜</label>
-                    <input id="edit-date" type="date" value="${escapeHTML(datePart)}" class="w-full rounded-xl border border-navy-100 px-3 py-2 font-semibold text-navy-900" />
+                    <input id="edit-date" type="date" value="${escapeHTML(datePart)}" class="w-full rounded-xl border border-navy-100 bg-white px-3 py-2 font-semibold text-navy-900" />
                   </div>
                   <div>
                     <label class="block font-bold text-navy-900 mb-1">티업 시간</label>
