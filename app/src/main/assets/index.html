@@ -131,7 +131,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-f';
+    const APP_VERSION = '2026.12.05-g';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -4031,6 +4031,9 @@
       showToast('조인방이 삭제되었습니다.', 'info');
     }
 
+    // 내 조인/채팅 화면 안의 탭: 'joins'(가입 후 참여한 모든 방) / 'chats'(지금 참여 중인 방 채팅)
+    var myJoinsSubTab = 'joins';
+
     function renderMyJoinsView(container) {
       if (!state.user.isLoggedIn) {
         container.innerHTML = `
@@ -4052,89 +4055,126 @@
       const upcomingRooms = joinedRooms.filter(r => !getRoomStatus(r).isPast).sort((a, b) => teeMs(a) - teeMs(b));
       const pastRooms = joinedRooms.filter(r => getRoomStatus(r).isPast).sort((a, b) => teeMs(b) - teeMs(a));
       const myRooms = upcomingRooms.concat(pastRooms);
+      const sub = myJoinsSubTab === 'chats' ? 'chats' : 'joins';
       const sectionTitle = (label, count) => `
         <div class="flex items-center gap-2 px-1 pt-1">
           <span class="text-xs font-extrabold text-navy-900">${label}</span>
           <span class="text-[11px] font-bold text-slate-400">${count}곳</span>
         </div>
       `;
+      const subTabBtn = (id, label, count) => `
+        <button type="button" data-myjoins-sub="${id}" class="flex-1 py-2 rounded-xl text-xs font-extrabold ${sub === id ? 'bg-navy-900 text-white' : 'text-slate-500'}">
+          ${label} <span class="${sub === id ? 'text-skyacc-400' : 'text-slate-400'}">${count}</span>
+        </button>
+      `;
+
+      const joinCard = (room, past) => {
+        const host = isUserHost(room);
+        return `
+          <div class="bg-white rounded-2xl border border-navy-100 p-4 space-y-3 shadow-2xs ${past ? 'opacity-80' : ''}">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 cursor-pointer" data-open-detail="${escapeHTML(room.id)}">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${host ? 'bg-navy-900 text-white' : 'bg-skyacc-100 text-navy-900'}">
+                    ${host ? '내가 만든 방' : (past ? '참여했던 방' : '참여 중')}
+                  </span>
+                  ${past ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500">지난 방</span>' : ''}
+                  <span class="text-[11px] font-bold text-slate-500">${escapeHTML(room.region)} · ${escapeHTML(formatTeeDisplay(room.teeISO))}</span>
+                </div>
+                <h3 class="text-sm font-extrabold text-navy-950 truncate">${escapeHTML(room.title)}</h3>
+                <p class="text-[11px] text-slate-500 mt-0.5">${escapeHTML(room.venueName)} · ${room.currentPlayers}/${room.totalSpots}명</p>
+              </div>
+              ${
+                (host || isAdminSession())
+                  ? `<button type="button" data-delete-room="${escapeHTML(room.id)}" class="p-2 rounded-xl text-rose-600 hover:bg-rose-50 shrink-0" title="방 삭제">${svgIcon('trash', 'w-4 h-4')}</button>`
+                  : ''
+              }
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-open-detail="${escapeHTML(room.id)}" class="py-2 px-3 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold hover:bg-navy-50">
+                방 상세보기
+              </button>
+              <button type="button" data-open-chat="${escapeHTML(room.id)}" class="py-2 px-3 rounded-xl ${past ? 'border border-navy-100 text-navy-900 hover:bg-navy-50' : 'bg-navy-900 hover:bg-navy-800 text-white'} text-xs font-bold flex items-center justify-center gap-1.5">
+                ${svgIcon('chat', 'w-3.5 h-3.5 ' + (past ? 'text-slate-400' : 'text-skyacc-400'))}
+                <span>${past ? '지난 채팅 보기' : '채팅방 열기'}</span>
+              </button>
+            </div>
+          </div>
+        `;
+      };
+
+      const chatRow = (room) => {
+        const msgs = state.chats[room.id] || [];
+        const lastMsg = msgs[msgs.length - 1];
+        return `
+          <button type="button" data-open-chat="${escapeHTML(room.id)}" class="w-full text-left bg-white rounded-2xl border border-navy-100 p-3.5 shadow-2xs flex items-center gap-3 hover:bg-navy-50/60">
+            <div class="w-10 h-10 rounded-2xl bg-navy-900 text-skyacc-400 flex items-center justify-center shrink-0">${svgIcon('chat', 'w-5 h-5')}</div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-extrabold text-navy-950 truncate">${escapeHTML(room.title)}</h3>
+                <span class="text-[10px] text-slate-400 shrink-0">${lastMsg ? escapeHTML(lastMsg.time) : ''}</span>
+              </div>
+              <p class="text-[11px] font-bold text-slate-500">${escapeHTML(room.region)} · ${escapeHTML(formatTeeDisplay(room.teeISO))} · ${room.currentPlayers}/${room.totalSpots}명</p>
+              <p class="text-xs text-slate-600 truncate mt-0.5">${
+                lastMsg
+                  ? `<strong class="text-navy-900">${escapeHTML(lastMsg.senderName)}:</strong> ${escapeHTML(lastMsg.text)}`
+                  : '아직 채팅 메시지가 없습니다. 대화를 시작해 보세요!'
+              }</p>
+            </div>
+          </button>
+        `;
+      };
+
+      const emptyBox = (title, desc, btnId, btnText) => `
+        <div class="bg-white rounded-2xl border border-navy-100 p-7 text-center space-y-3">
+          <p class="text-sm font-bold text-navy-900">${title}</p>
+          <p class="text-xs text-slate-500">${desc}</p>
+          <button id="${btnId}" type="button" class="px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">${btnText}</button>
+        </div>
+      `;
+
+      let body = '';
+      if (sub === 'joins') {
+        body = myRooms.length
+          ? (upcomingRooms.length ? sectionTitle('다가오는 조인', upcomingRooms.length) + upcomingRooms.map(r => joinCard(r, false)).join('') : '')
+            + (pastRooms.length ? sectionTitle('지난 조인', pastRooms.length) + pastRooms.map(r => joinCard(r, true)).join('') : '')
+          : emptyBox('아직 참여한 조인방이 없습니다.', '마음에 드는 스크린 조인방에 신청해 동반자와 채팅해 보세요.', 'myjoins-empty-find-btn', '조인방 둘러보기');
+      } else {
+        body = upcomingRooms.length
+          ? upcomingRooms.map(chatRow).join('')
+          : emptyBox('지금 참여 중인 방의 채팅이 없습니다.', '지난 방의 대화는 내 조인 탭에서 \'지난 채팅 보기\'로 볼 수 있습니다.', 'myjoins-empty-find-btn', '조인방 둘러보기');
+      }
 
       container.innerHTML = `
         <div class="space-y-3">
-          <div class="bg-white rounded-2xl p-4 border border-navy-100 flex items-center justify-between">
-            <div>
-              <h2 class="text-base font-extrabold text-navy-900">내 조인 & 채팅</h2>
-              <p class="text-xs text-slate-500">가입 후 참여한 조인방 ${myRooms.length}곳 (다가오는 방 ${upcomingRooms.length}곳 · 지난 방 ${pastRooms.length}곳)</p>
+          <div class="bg-white rounded-2xl p-4 border border-navy-100 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="text-base font-extrabold text-navy-900">내 조인 & 채팅</h2>
+                <p class="text-xs text-slate-500">${
+                  sub === 'joins'
+                    ? `가입 후 참여한 조인방 ${myRooms.length}곳 (다가오는 방 ${upcomingRooms.length}곳 · 지난 방 ${pastRooms.length}곳)`
+                    : `지금 참여 중인 방 ${upcomingRooms.length}곳의 채팅`
+                }</p>
+              </div>
+              <button id="myjoins-find-btn" type="button" class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl bg-navy-50 text-navy-900 border border-navy-100 text-xs font-bold">조인 찾기</button>
             </div>
-            <button id="myjoins-find-btn" type="button" class="px-3 py-1.5 rounded-xl bg-navy-50 text-navy-900 border border-navy-100 text-xs font-bold">조인 찾기</button>
+            <div class="flex gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
+              ${subTabBtn('joins', '내 조인', myRooms.length)}
+              ${subTabBtn('chats', '채팅', upcomingRooms.length)}
+            </div>
           </div>
 
-          ${
-            myRooms.length
-              ? myRooms.map((room, idx) => {
-                  const msgs = state.chats[room.id] || [];
-                  const lastMsg = msgs[msgs.length - 1];
-                  const host = isUserHost(room);
-                  const past = idx >= upcomingRooms.length;
-                  const header = idx === 0 && upcomingRooms.length
-                    ? sectionTitle('다가오는 조인', upcomingRooms.length)
-                    : (idx === upcomingRooms.length ? sectionTitle('지난 조인', pastRooms.length) : '');
-                  return header + `
-                    <div class="bg-white rounded-2xl border border-navy-100 p-4 space-y-3 shadow-2xs ${past ? 'opacity-80' : ''}">
-                      <div class="flex items-start justify-between gap-2">
-                        <div class="min-w-0 cursor-pointer" data-open-detail="${escapeHTML(room.id)}">
-                          <div class="flex items-center gap-1.5 mb-1">
-                            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${host ? 'bg-navy-900 text-white' : 'bg-skyacc-100 text-navy-900'}">
-                              ${host ? '내가 만든 방' : (past ? '참여했던 방' : '참여 중')}
-                            </span>
-                            ${past ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500">지난 방</span>' : ''}
-                            <span class="text-[11px] font-bold text-slate-500">${escapeHTML(room.region)} · ${escapeHTML(formatTeeDisplay(room.teeISO))}</span>
-                          </div>
-                          <h3 class="text-sm font-extrabold text-navy-950 truncate">${escapeHTML(room.title)}</h3>
-                          <p class="text-[11px] text-slate-500 mt-0.5">${escapeHTML(room.venueName)} · ${room.currentPlayers}/${room.totalSpots}명</p>
-                        </div>
-                        ${
-                          (host || isAdminSession())
-                            ? `<button type="button" data-delete-room="${escapeHTML(room.id)}" class="p-2 rounded-xl text-rose-600 hover:bg-rose-50 shrink-0" title="방 삭제">${svgIcon('trash', 'w-4 h-4')}</button>`
-                            : ''
-                        }
-                      </div>
-
-                      <div class="rounded-xl bg-navy-50/80 border border-navy-100 px-3 py-2 text-xs text-slate-600 flex items-center justify-between gap-2">
-                        <span class="truncate">
-                          ${
-                            lastMsg
-                              ? `<strong class="text-navy-900">${escapeHTML(lastMsg.senderName)}:</strong> ${escapeHTML(lastMsg.text)}`
-                              : (past && isOlderThanRoomsWindow(room)
-                                  ? '채팅방 열기를 누르면 지난 대화를 볼 수 있습니다.'
-                                  : '아직 채팅 메시지가 없습니다. 대화를 시작해 보세요!')
-                          }
-                        </span>
-                        <span class="text-[10px] text-slate-400 shrink-0">${lastMsg ? escapeHTML(lastMsg.time) : ''}</span>
-                      </div>
-
-                      <div class="grid grid-cols-2 gap-2">
-                        <button type="button" data-open-detail="${escapeHTML(room.id)}" class="py-2 px-3 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold hover:bg-navy-50">
-                          방 상세보기
-                        </button>
-                        <button type="button" data-open-chat="${escapeHTML(room.id)}" class="py-2 px-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold flex items-center justify-center gap-1.5">
-                          ${svgIcon('chat', 'w-3.5 h-3.5 text-skyacc-400')}
-                          <span>채팅방 열기</span>
-                        </button>
-                      </div>
-                    </div>
-                  `;
-                }).join('')
-              : `
-                <div class="bg-white rounded-2xl border border-navy-100 p-7 text-center space-y-3">
-                  <p class="text-sm font-bold text-navy-900">아직 참여한 조인방이 없습니다.</p>
-                  <p class="text-xs text-slate-500">마음에 드는 스크린 조인방에 신청해 동반자와 채팅해 보세요.</p>
-                  <button id="myjoins-empty-find-btn" type="button" class="px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">조인방 둘러보기</button>
-                </div>
-              `
-          }
+          ${body}
         </div>
       `;
+
+      container.querySelectorAll('[data-myjoins-sub]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          myJoinsSubTab = btn.getAttribute('data-myjoins-sub');
+          renderMyJoinsView(container);
+        });
+      });
 
       container.querySelector('#myjoins-find-btn').addEventListener('click', () => switchTab('feed'));
       const emptyFind = container.querySelector('#myjoins-empty-find-btn');
