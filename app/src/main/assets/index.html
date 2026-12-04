@@ -131,7 +131,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-a';
+    const APP_VERSION = '2026.12.05-b';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1312,7 +1312,7 @@
         .filter(room => {
           const st = getRoomStatus(room);
           const canSeePast = isUserJoined(room) || isUserHost(room);
-          if (st.isPast && !canSeePast && !state.filters.includePast) {
+          if (st.isPast && !canSeePast) {
             return false;
           }
 
@@ -2087,11 +2087,6 @@
 
             <div class="flex items-center justify-between pt-1.5 border-t border-navy-100/70 gap-2">
               <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-navy-900 cursor-pointer select-none">
-                <input id="toggle-include-past" type="checkbox" ${state.filters.includePast ? 'checked' : ''} class="rounded border-navy-200 text-navy-900 focus:ring-skyacc-500 w-4 h-4" />
-                <span>지난 방 포함 <span class="text-[10px] text-slate-500">(1일 이내)</span></span>
-              </label>
-
-              <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-navy-900 cursor-pointer select-none">
                 <input id="toggle-only-available" type="checkbox" ${state.filters.onlyAvailable ? 'checked' : ''} class="rounded border-navy-200 text-navy-900 focus:ring-skyacc-500 w-4 h-4" />
                 <span>참여 가능만 보기</span>
               </label>
@@ -2165,11 +2160,6 @@
         renderFeedView(container);
       });
 
-      container.querySelector('#toggle-include-past').addEventListener('change', (e) => {
-        state.filters.includePast = e.target.checked;
-        saveState();
-        renderFeedView(container);
-      });
 
       container.querySelector('#toggle-only-available').addEventListener('change', (e) => {
         state.filters.onlyAvailable = e.target.checked;
