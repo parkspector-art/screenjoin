@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="navy_900">#142B59</color>
+    <color name="sky_500">#5E8BE6</color>
+    <color name="app_bg">#F7F9FC</color>
+
+    <style name="Theme.ScreenJoin" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/navy_900</item>
+        <item name="android:colorAccent">@color/sky_500</item>
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:statusBarColor">@color/navy_900</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

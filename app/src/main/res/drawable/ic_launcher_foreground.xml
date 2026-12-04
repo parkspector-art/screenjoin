@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 앱 헤더의 깃발 아이콘을 키운 런처 아이콘 (108dp, 가운데 72dp 안전 영역) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 깃대 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M42,30h4v46h-4z" />
+    <!-- 깃발 -->
+    <path
+        android:fillColor="#7BA3F0"
+        android:pathData="M46,30L70,39L46,48Z" />
+    <!-- 그린 -->
+    <path
+        android:fillColor="#5E8BE6"
+        android:pathData="M32,76h44v6h-44z" />
+</vector>

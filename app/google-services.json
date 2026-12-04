@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "162344498890",
+    "project_id": "screenjoin-9ffa3",
+    "storage_bucket": "screenjoin-9ffa3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:162344498890:android:82bbf1e2446c42e0d9a633",
+        "android_client_info": {
+          "package_name": "com.screenjoin.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDm3gGsYmjexygtjSTtRLmr1XGTKdn91_U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
