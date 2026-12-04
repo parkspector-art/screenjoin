@@ -138,7 +138,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-b';
+    const APP_VERSION = '2026.12.05-c';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1303,12 +1303,12 @@
       return true;
     }
 
-    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'all' = 개설된 방 전체
+    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'available' = 지금 참여 가능한 방, 'all' = 개설된 방 전체
     function getMyRegions() {
       return (state.user.preferredRegions || []).filter(Boolean);
     }
     function getFeedMode() {
-      if (state.filters.feedMode === 'mine' || state.filters.feedMode === 'all') return state.filters.feedMode;
+      if (['mine', 'available', 'all'].includes(state.filters.feedMode)) return state.filters.feedMode;
       return getMyRegions().length ? 'mine' : 'all';
     }
 
@@ -1349,8 +1349,8 @@
           if (state.filters.level !== 'ALL' && room.level !== state.filters.level) {
             return false;
           }
-          if (state.filters.onlyAvailable) {
-            if (!st.canJoin) return false;
+          if (mode === 'available' && !st.canJoin) {
+            return false;
           }
           if (state.filters.selectedVenueId) {
             const directory = getAllScreenStoreDirectory();
@@ -2044,8 +2044,9 @@
             ${renderPartnerBannerHtml()}
           </div>
 
-          <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
+          <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
             ${modeTab('mine', '내 활동지역')}
+            ${modeTab('available', '참여가능')}
             ${modeTab('all', '전체보기')}
           </div>
 
@@ -2092,19 +2093,13 @@
               </div>
             </div>
 
-            <div class="flex items-center justify-between pt-1.5 border-t border-navy-100/70 gap-2">
-              <label class="inline-flex items-center gap-1.5 text-xs font-semibold text-navy-900 cursor-pointer select-none">
-                <input id="toggle-only-available" type="checkbox" ${state.filters.onlyAvailable ? 'checked' : ''} class="rounded border-navy-200 text-navy-900 focus:ring-skyacc-500 w-4 h-4" />
-                <span>참여 가능만 보기</span>
-              </label>
-            </div>
           </div>
 
           <div class="flex items-center justify-between px-0.5">
             <div class="text-xs font-bold text-navy-900">
               ${mode === 'mine'
                 ? `내 활동지역 매장 <span class="text-skyacc-500 font-extrabold">${venueGroups.length}</span>곳 · 조인방 <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`
-                : `전체 조인방 <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`}
+                : `${mode === 'available' ? '참여 가능한 조인방' : '전체 조인방'} <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`}
               ${state.filters.selectedVenueId ? `<span class="ml-1.5 px-2 py-0.5 rounded-full bg-navy-900 text-white text-[10px]">지도 매장 선택됨</span>` : ''}
             </div>
             <button id="reset-filters-btn" type="button" class="text-[11px] font-semibold text-slate-500 hover:text-navy-900 underline">필터 초기화</button>
@@ -2167,12 +2162,6 @@
         renderFeedView(container);
       });
 
-
-      container.querySelector('#toggle-only-available').addEventListener('change', (e) => {
-        state.filters.onlyAvailable = e.target.checked;
-        saveState();
-        renderFeedView(container);
-      });
 
       container.querySelector('#reset-filters-btn').addEventListener('click', () => {
         state.filters = {
