@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-q';
+    const APP_VERSION = '2026.12.05-w';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -181,7 +181,7 @@
     // 서버나 캐시에서 온 방 데이터의 형식을 바로잡음 (잘못된 방 하나로 목록 전체가 깨지지 않게)
     const ROOM_STRING_KEYS = ['title', 'hostId', 'hostName', 'region', 'venueId', 'venueName', 'brand', 'level',
       'teeISO', 'ownerUid', 'password', 'passwordHash', 'hostNote', 'course', 'courseRegion', 'gameMode',
-      'payment', 'genderCondition', 'ageCondition', 'naverMapLink', 'note'];
+      'payment', 'genderCondition', 'ageCondition', 'naverMapLink', 'note', 'venueArea', 'venueAddress'];
     // ISO 시각 → 이 기기 기준 날짜(YYYY-MM-DD). 세계 표준시 날짜를 그대로 자르면 한국 새벽엔 하루 전으로 보임
     function localDateText(iso) {
       const d = new Date(iso);
@@ -1614,6 +1614,47 @@
       if (/^광주 /.test(sgg)) return '광주광역시';
       return sgg;
     }
+    // 매장 시/군/구 표시 (예: 서울 강남구, 경기 수원시 권선구, 부산 해운대구, 광주 북구)
+    function storeAreaLabel(store) {
+      if (!store) return '';
+      const short = (SIDO_META[store.sido] || {}).short || '';
+      if (store.sido === '세종특별자치시') return '세종';
+      if (/^광주 /.test(store.sgg || '')) return [store.sgg, store.gu].filter(Boolean).join(' ');
+      const head = store.sido === '전남광주통합특별시' ? '전남' : short;
+      return [head, store.sgg, store.gu].filter(Boolean).join(' ');
+    }
+    function areaFromAddress(address) {
+      const t = String(address || '').replace(/[(),]/g, ' ').trim().split(/\s+/);
+      if (t.length < 2) return '';
+      const map = [['서울', '서울'], ['부산', '부산'], ['대구', '대구'], ['인천', '인천'], ['대전', '대전'], ['울산', '울산'], ['세종', '세종'],
+        ['경기', '경기'], ['강원', '강원'], ['충청북', '충북'], ['충북', '충북'], ['충청남', '충남'], ['충남', '충남'],
+        ['전북', '전북'], ['전라북', '전북'], ['전남광주', '전남'], ['전라남', '전남'], ['전남', '전남'], ['광주', '광주'],
+        ['경상북', '경북'], ['경북', '경북'], ['경상남', '경남'], ['경남', '경남'], ['제주', '제주']];
+      const hit = map.find(([k]) => t[0].startsWith(k));
+      if (!hit) return '';
+      let head = hit[1];
+      if (head === '세종') return '세종';
+      if (t[0].startsWith('전남광주') && /구$/.test(t[1])) head = '광주';
+      const parts = [head];
+      if (/[시군구]$/.test(t[1])) parts.push(t[1]);
+      if (/시$/.test(t[1]) && t[2] && /구$/.test(t[2])) parts.push(t[2]);
+      return parts.length > 1 ? parts.join(' ') : '';
+    }
+    // 방에 표시할 지역: 매장 주소 기준 시/군/구, 없으면 기존 지역
+    function roomAreaLabel(room) {
+      if (!room) return '';
+      if (room.venueArea) return room.venueArea;
+      if (storeDb && room.venueId && String(room.venueId).startsWith('kr-')) {
+        const st = storeDb.stores.find(x => x.id === room.venueId);
+        if (st) return storeAreaLabel(st);
+      }
+      if (room.venueAddress) {
+        const a = areaFromAddress(room.venueAddress);
+        if (a) return a;
+      }
+      return room.region || '';
+    }
+
     let storeDb = null;
     let storeDbPromise = null;
     function loadStoreDb() {
@@ -2027,7 +2068,7 @@
           <div class="flex items-center justify-between gap-2 mb-2">
             <div class="flex items-center gap-1.5 flex-wrap">
               ${statusBadge}
-              <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-navy-100 text-navy-900">${escapeHTML(room.region)}</span>
+              <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-navy-100 text-navy-900">${escapeHTML(roomAreaLabel(room))}</span>
               ${joined ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-navy-900 text-skyacc-100">참여중</span>` : ''}
             </div>
             <span class="text-xs font-extrabold text-navy-900 tabular-nums">
@@ -2222,7 +2263,7 @@
         filteredRooms.forEach((r) => {
           const key = r.venueId || ('name:' + (r.venueName || '현장 협의') + '|' + (r.region || ''));
           if (!byKey.has(key)) {
-            const g = { name: r.venueName || '현장 협의', brand: r.brand || '', region: r.region || '', rooms: [] };
+            const g = { name: r.venueName || '현장 협의', brand: r.brand || '', region: roomAreaLabel(r) || r.region || '', rooms: [] };
             byKey.set(key, g);
             venueGroups.push(g);
           }
@@ -3708,6 +3749,7 @@
               </div>
               ${d.venueId && String(d.venueId).startsWith('kr-') ? `
                 <div id="draft-picked-store-card" class="rounded-xl bg-white border border-skyacc-400 p-3">
+                  ${d.venueAddress && areaFromAddress(d.venueAddress) ? `<span class="inline-block mb-1 px-2 py-0.5 rounded-md bg-navy-100 text-navy-900 text-[10px] font-bold">${escapeHTML(areaFromAddress(d.venueAddress))}</span>` : ''}
                   <div class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(d.venueName || '')}</div>
                   ${d.venueAddress ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(d.venueAddress)}</div>` : ''}
                   ${d.venuePhone ? `<div class="text-[11px] font-bold text-navy-800 mt-0.5">☎ ${escapeHTML(d.venuePhone)}</div>` : ''}
@@ -4170,12 +4212,17 @@
 
         const newRoomId = `room-${Date.now()}`;
         const directory = getAllScreenStoreDirectory();
-        const matchedVenue = directory.find(v =>
+        const pickedNational = state.createDraft.venueId && String(state.createDraft.venueId).startsWith('kr-');
+        const matchedVenue = pickedNational ? null : directory.find(v =>
           (state.createDraft.venueId && v.id === state.createDraft.venueId) ||
           v.name === venueName ||
           venueName.includes(v.name)
         );
+        const pickedStore = pickedNational && storeDb ? storeDb.stores.find(x => x.id === state.createDraft.venueId) : null;
+        const venueAddress = (pickedStore && pickedStore.address) || state.createDraft.venueAddress || (matchedVenue ? String(matchedVenue.address || '').replace(/\s*\([^)]*\)\s*$/, '') : '');
+        const venueArea = pickedStore ? storeAreaLabel(pickedStore) : areaFromAddress(venueAddress);
         const resolvedRegion =
+          (pickedStore && pickedStore.region) ||
           (matchedVenue && matchedVenue.region) ||
           state.createDraft.region ||
           (state.user.preferredRegions && state.user.preferredRegions[0]) ||
@@ -4193,6 +4240,8 @@
           region: resolvedRegion,
           venueId: state.createDraft.venueId || (matchedVenue ? matchedVenue.id : null),
           venueName,
+          venueArea,
+          venueAddress,
           brand: state.createDraft.brand,
           course: (state.createDraft.course || '').trim() || '현장 협의 선택',
           totalSpots: Number(state.createDraft.totalSpots || 4),
@@ -4450,7 +4499,7 @@
                     ${host ? '내가 만든 방' : (past ? '참여했던 방' : '참여 중')}
                   </span>
                   ${past ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500">지난 방</span>' : ''}
-                  <span class="text-[11px] font-bold text-slate-500">${escapeHTML(room.region)} · ${escapeHTML(formatTeeDisplay(room.teeISO))}</span>
+                  <span class="text-[11px] font-bold text-slate-500">${escapeHTML(roomAreaLabel(room))} · ${escapeHTML(formatTeeDisplay(room.teeISO))}</span>
                 </div>
                 <h3 class="text-sm font-extrabold text-navy-950 truncate">${escapeHTML(room.title)}</h3>
                 <p class="text-[11px] text-slate-500 mt-0.5">${escapeHTML(room.venueName)} · ${room.currentPlayers}/${room.totalSpots}명</p>
@@ -4485,7 +4534,7 @@
                 <h3 class="text-sm font-extrabold text-navy-950 truncate">${escapeHTML(room.title)}</h3>
                 <span class="text-[10px] text-slate-400 shrink-0">${lastMsg ? escapeHTML(lastMsg.time) : ''}</span>
               </div>
-              <p class="text-[11px] font-bold text-slate-500">${escapeHTML(room.region)} · ${escapeHTML(formatTeeDisplay(room.teeISO))} · ${room.currentPlayers}/${room.totalSpots}명</p>
+              <p class="text-[11px] font-bold text-slate-500">${escapeHTML(roomAreaLabel(room))} · ${escapeHTML(formatTeeDisplay(room.teeISO))} · ${room.currentPlayers}/${room.totalSpots}명</p>
               <p class="text-xs text-slate-600 truncate mt-0.5">${
                 lastMsg
                   ? `<strong class="text-navy-900">${escapeHTML(lastMsg.senderName)}:</strong> ${escapeHTML(lastMsg.text)}`
@@ -5319,7 +5368,13 @@
 
               currentRoom.title = newTitle;
               currentRoom.teeISO = combineTeeISO(panel.querySelector('#edit-date').value, panel.querySelector('#edit-time').value);
-              currentRoom.region = panel.querySelector('#edit-region').value;
+              const newRegion = panel.querySelector('#edit-region').value;
+              // 매장이나 지역을 바꾸면 이전 매장 주소 기준 지역 표시는 지움
+              if (newVenue !== currentRoom.venueName || newRegion !== currentRoom.region) {
+                currentRoom.venueArea = '';
+                if (newVenue !== currentRoom.venueName) { currentRoom.venueAddress = ''; currentRoom.venueId = null; }
+              }
+              currentRoom.region = newRegion;
               currentRoom.brand = panel.querySelector('#edit-brand').value;
               currentRoom.venueName = newVenue;
               currentRoom.course = (panel.querySelector('#edit-course').value || '').trim() || '현장 협의 선택';
@@ -5347,7 +5402,7 @@
           <div class="p-5 space-y-4">
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-2.5 py-1 rounded-lg bg-navy-100 text-navy-900 text-xs font-extrabold">${escapeHTML(currentRoom.region)}</span>
+                <span class="px-2.5 py-1 rounded-lg bg-navy-100 text-navy-900 text-xs font-extrabold">${escapeHTML(roomAreaLabel(currentRoom))}</span>
                 ${currentRoom.isPrivate ? `<span class="px-2 py-1 rounded-lg bg-navy-900 text-white text-[11px] font-bold">비공개방</span>` : ''}
                 ${st.isPast ? `<span class="px-2 py-1 rounded-lg bg-slate-200 text-slate-600 text-[11px] font-bold">지난 티업</span>` : st.isFull ? `<span class="px-2 py-1 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-bold">모집 마감</span>` : `<span class="px-2 py-1 rounded-lg bg-skyacc-100 text-navy-900 text-[11px] font-bold">모집 중</span>`}
               </div>
@@ -5373,6 +5428,15 @@
                 <span class="font-bold text-slate-500">스크린 매장</span>
                 <span class="font-bold text-navy-900">${escapeHTML(currentRoom.venueName)}</span>
               </div>
+              <div class="flex items-center justify-between gap-3">
+                <span class="font-bold text-slate-500 shrink-0">지역</span>
+                <span class="font-bold text-navy-900 text-right">${escapeHTML(roomAreaLabel(currentRoom))}</span>
+              </div>
+              ${currentRoom.venueAddress ? `
+              <div class="flex items-start justify-between gap-3">
+                <span class="font-bold text-slate-500 shrink-0">매장 주소</span>
+                <span class="font-semibold text-navy-900 text-right">${escapeHTML(currentRoom.venueAddress)}</span>
+              </div>` : ''}
               <div class="flex items-center justify-between">
                 <span class="font-bold text-slate-500">스크린 / 코스</span>
                 <span class="font-bold text-navy-900">${escapeHTML(currentRoom.brand)} · ${escapeHTML(currentRoom.course || '현장 협의 선택')}</span>
