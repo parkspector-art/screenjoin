@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -35,16 +35,22 @@ jobs:
           name: screenjoin-apk
           path: app/build/outputs/apk/debug/*.apk
 
-      # main 에 합쳐진 최신 APK를 apk-download 브랜치에 한 개만 올려 둠
-      # → 웹 배포할 때 web/public/screenjoin.apk 로 복사되어 누구나 웹에서 받을 수 있음
-      - name: 웹 배포용 APK 올리기 (apk-download 브랜치)
+      # main 에 합쳐진 최신 APK를 공개 저장소(parkspector-art/screenjoin-apk)의 Releases 에 올림
+      # → 누구나 로그인 없이 https://github.com/parkspector-art/screenjoin-apk/releases/latest/download/screenjoin.apk 로 받음
+      # 필요한 것: 이 저장소 Settings → Secrets → Actions 에 APK_REPO_TOKEN (screenjoin-apk 에 Contents 쓰기 권한이 있는 토큰)
+      - name: 공개 저장소에 APK 올리기
         if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.APK_REPO_TOKEN }}
         run: |
-          mkdir -p /tmp/apk-out && cd /tmp/apk-out
-          cp "$GITHUB_WORKSPACE"/app/build/outputs/apk/debug/*.apk screenjoin.apk
-          git init -q -b apk-download
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add screenjoin.apk
-          git commit -q -m "최신 APK (${GITHUB_SHA::7}, 실행 #${GITHUB_RUN_NUMBER})"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" apk-download
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::APK_REPO_TOKEN 이 없어 공개 저장소에 APK를 올리지 않았습니다."
+            exit 0
+          fi
+          VERSION=$(grep -oP "APP_VERSION = '\K[^']+" app/src/main/assets/index.html | head -1)
+          cp app/build/outputs/apk/debug/*.apk screenjoin.apk
+          gh release create "build-${GITHUB_RUN_NUMBER}" screenjoin.apk \
+            --repo parkspector-art/screenjoin-apk \
+            --title "스크린조인 ${VERSION}" \
+            --notes "스크린조인 안드로이드 앱 ${VERSION} (빌드 #${GITHUB_RUN_NUMBER}). 아래 screenjoin.apk 를 눌러 받으세요." \
+            --latest
