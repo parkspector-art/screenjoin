@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-ze';
+    const APP_VERSION = '2026.12.05-zf';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1520,8 +1520,8 @@
     // - 아이폰: Safari 공유 → 홈 화면에 추가 안내
     // - PC, 안드로이드 앱 안(appassets), 이미 홈 화면 앱으로 연 경우에는 숨김
     let deferredInstallPrompt = null;
-    let apkAvailable = null; // null = 확인 전, true/false = 확인 결과
-    const APK_URL = '/screenjoin.apk';
+    // 최신 APK는 공개 저장소(screenjoin-apk) Releases 에 자동으로 올라감 (로그인 없이 받기)
+    const APK_URL = 'https://github.com/parkspector-art/screenjoin-apk/releases/latest/download/screenjoin.apk';
 
     function getMobileOS() {
       const ua = navigator.userAgent || '';
@@ -1542,17 +1542,6 @@
 
     function shouldShowAppInstallMenu() {
       return !!getMobileOS() && !isInsideNativeApp() && !isStandaloneWebApp();
-    }
-
-    function checkApkAvailable() {
-      if (apkAvailable !== null || getMobileOS() !== 'android' || isInsideNativeApp()) return Promise.resolve(apkAvailable);
-      return fetch(APK_URL, { method: 'HEAD', cache: 'no-store' })
-        .then(res => {
-          const type = (res.headers.get('content-type') || '').toLowerCase();
-          apkAvailable = res.ok && !type.includes('text/html');
-          return apkAvailable;
-        })
-        .catch(() => { apkAvailable = false; return false; });
     }
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -1592,9 +1581,9 @@
         body = `
           <div id="install-apk-box" class="rounded-2xl border border-skyacc-400 bg-skyacc-100/60 p-4 mb-3">
             <p class="font-bold text-navy-900 mb-1">안드로이드 앱 설치 (추천)</p>
-            <p id="install-apk-desc" class="text-xs text-slate-600 mb-3">설치 파일을 확인하는 중…</p>
-            <a id="install-apk-link" href="${APK_URL}" download="screenjoin.apk" class="hidden w-full py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white font-bold text-sm items-center justify-center gap-1.5">${svgIcon('download', 'w-4 h-4')}설치 파일 받기</a>
-            <ol id="install-apk-steps" class="hidden space-y-2 mt-3">
+            <p class="text-xs text-slate-600 mb-3">스크린조인 안드로이드 앱을 받아 설치해요.</p>
+            <a id="install-apk-link" href="${APK_URL}" class="flex w-full py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white font-bold text-sm items-center justify-center gap-1.5">${svgIcon('download', 'w-4 h-4')}설치 파일 받기</a>
+            <ol class="space-y-2 mt-3">
               ${appInstallStepHtml(1, '다 받아지면 알림이나 <b>다운로드</b> 폴더에서 <b>screenjoin.apk</b>를 누르세요.')}
               ${appInstallStepHtml(2, '<b>"출처를 알 수 없는 앱"</b> 안내가 나오면 <b>설정 → 이 출처 허용</b>을 켜고 돌아오세요.')}
               ${appInstallStepHtml(3, '<b>설치</b>를 누르면 끝! (Play 프로텍트 경고가 나오면 <b>무시하고 설치</b>)')}
@@ -1627,20 +1616,6 @@
             closeModal();
           });
         }
-        checkApkAvailable().then(ok => {
-          const desc = panel.querySelector('#install-apk-desc');
-          const link = panel.querySelector('#install-apk-link');
-          const steps = panel.querySelector('#install-apk-steps');
-          if (!desc || !link) return;
-          if (ok) {
-            desc.textContent = '스크린조인 안드로이드 앱을 받아 설치해요.';
-            link.classList.remove('hidden');
-            link.classList.add('flex');
-            steps.classList.remove('hidden');
-          } else {
-            desc.textContent = '설치 파일을 준비 중이에요. 우선 아래 방법으로 홈 화면에 추가해 주세요.';
-          }
-        });
       });
     }
 
