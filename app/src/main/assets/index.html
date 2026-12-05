@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-z';
+    const APP_VERSION = '2026.12.05-za';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -304,23 +304,65 @@
       'SG골프'
     ];
 
-    const AVG_SCORES = [
-      '70대 (72~79타)',
-      '80대 (80~89타)',
-      '92타',
-      '90대 초중반 (90~94타)',
-      '90대 후반 (95~99타)',
-      '100돌이 (100~109타)',
-      '입문/초보 (110타+)'
+    // 평균타수 등급 (max = 그 등급의 최고 타수)
+    const SCORE_GRADES = [
+      { name: '알바트로스', range: '69타 이하', max: 69 },
+      { name: '이글', range: '70~75타', max: 75 },
+      { name: '버디', range: '76~84타', max: 84 },
+      { name: '파', range: '85~90타', max: 90 },
+      { name: '보기', range: '91~95타', max: 95 },
+      { name: '더블', range: '96~100타', max: 100 },
+      { name: '트리플', range: '101타 이상', max: Infinity }
     ];
+    const DEFAULT_SCORE_GRADE = '보기';
+    const AVG_SCORES = SCORE_GRADES.map(g => g.name);
+    const LEVEL_ANY = '실력무관(초보환영)';
+    const LEVELS = [LEVEL_ANY, ...AVG_SCORES];
 
-    const LEVELS = [
-      '실력무관(초보환영)',
-      '백돌이/초보',
-      '90타대',
-      '80타대',
-      '싱글/무관'
-    ];
+    // 예전에 저장된 평균타수/희망 실력 값을 새 등급으로 바꿔 줌
+    const OLD_SCORE_MAP = {
+      '70대 (72~79타)': '이글',
+      '80대 (80~89타)': '파',
+      '92타': '보기',
+      '90대 초중반 (90~94타)': '보기',
+      '90대 후반 (95~99타)': '더블',
+      '100돌이 (100~109타)': '트리플',
+      '입문/초보 (110타+)': '트리플',
+      '백돌이/초보': '트리플',
+      '90타대': '보기',
+      '80타대': '파',
+      '싱글/무관': '버디',
+      '입문/90타대': '보기'
+    };
+    function scoreGradeFromNumber(n) {
+      const g = SCORE_GRADES.find(x => n <= x.max);
+      return g ? g.name : '';
+    }
+    function normalizeScoreGrade(v) {
+      const s = String(v || '').trim();
+      if (!s) return '';
+      if (AVG_SCORES.includes(s)) return s;
+      const byName = SCORE_GRADES.find(g => s.startsWith(g.name + ' '));
+      if (byName) return byName.name;
+      if (OLD_SCORE_MAP[s]) return OLD_SCORE_MAP[s];
+      const m = s.match(/(\d{2,3})/);
+      return m ? scoreGradeFromNumber(Number(m[1])) : '';
+    }
+    function scoreGradeLabel(v) {
+      const name = normalizeScoreGrade(v);
+      const g = SCORE_GRADES.find(x => x.name === name);
+      return g ? `${g.name} (${g.range})` : String(v || '');
+    }
+    function normalizeRoomLevel(v) {
+      const s = String(v || '').trim();
+      if (!s || s === 'ALL') return s;
+      if (s === LEVEL_ANY || s.startsWith('실력무관')) return LEVEL_ANY;
+      return normalizeScoreGrade(s) || s;
+    }
+    function roomLevelLabel(v) {
+      const s = normalizeRoomLevel(v);
+      return s === LEVEL_ANY ? s : scoreGradeLabel(s);
+    }
 
     const GAME_MODES = [
       '9홀 스트로크',
@@ -1023,7 +1065,7 @@
           course: '스카이72 CC (하늘코스)',
           totalSpots: 4,
           currentPlayers: 2,
-          level: '90타대',
+          level: DEFAULT_SCORE_GRADE,
           genderCondition: '성별무관',
           ageCondition: '20~40대',
           gameMode: '18홀 스트로크',
@@ -1091,7 +1133,7 @@
         course: '스카이72 CC (하늘코스)',
         totalSpots: 4,
         currentPlayers: 1,
-        level: '90타대',
+        level: DEFAULT_SCORE_GRADE,
         genderCondition: '성별무관',
         ageCondition: '20~40대',
         gameMode: '18홀 스트로크',
@@ -1119,7 +1161,7 @@
           mannerTemp: 36.5,
           likesReceived: 0,
           preferredRegions: ['수원시'],
-          avgScore: '92타',
+          avgScore: DEFAULT_SCORE_GRADE,
           preferredScreen: '골프존파크',
           bio: '',
           handicapText: ''
@@ -1155,7 +1197,7 @@
           course: '스카이72 CC (하늘코스)',
           totalSpots: 4,
           currentPlayers: 1,
-          level: '90타대',
+          level: DEFAULT_SCORE_GRADE,
           genderCondition: '성별무관',
           ageCondition: '20~40대',
           gameMode: '18홀 스트로크',
@@ -1448,7 +1490,7 @@
           if (state.filters.brand !== 'ALL' && room.brand !== state.filters.brand) {
             return false;
           }
-          if (state.filters.level !== 'ALL' && room.level !== state.filters.level) {
+          if (state.filters.level !== 'ALL' && normalizeRoomLevel(room.level) !== normalizeRoomLevel(state.filters.level)) {
             return false;
           }
           if (mode === 'available' && !st.canJoin) {
@@ -2146,7 +2188,7 @@
             <div class="flex items-center gap-1.5 truncate col-span-2 text-[11px] text-slate-500">
               <span>코스: <strong class="text-navy-800">${escapeHTML(room.course || '자유선택')}</strong></span>
               <span>·</span>
-              <span class="truncate">${escapeHTML(room.level)}</span>
+              <span class="truncate">${escapeHTML(roomLevelLabel(room.level))}</span>
             </div>
           </div>
 
@@ -2414,7 +2456,7 @@
 
                 <select id="filter-level" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-2.5 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500">
                   <option value="ALL">희망 타수 전체</option>
-                  ${LEVELS.map(l => `<option value="${escapeHTML(l)}" ${state.filters.level === l ? 'selected' : ''}>${escapeHTML(l)}</option>`).join('')}
+                  ${LEVELS.map(l => `<option value="${escapeHTML(l)}" ${normalizeRoomLevel(state.filters.level) === l ? 'selected' : ''}>${escapeHTML(roomLevelLabel(l))}</option>`).join('')}
                 </select>
               </div>
             </div>
@@ -3657,10 +3699,10 @@
                 mannerTemp: 36.5,
                 likesReceived: 0,
                 preferredRegions: [reg],
-                avgScore: '92타',
+                avgScore: DEFAULT_SCORE_GRADE,
                 preferredScreen: '골프존파크',
                 bio: `${reg}에서 즐겁게 라운드하는 ${nick}입니다!`,
-                handicapText: '입문/90타대'
+                handicapText: '보기 (91~95타)'
               };
               saveState();
               closeModal();
@@ -3902,7 +3944,7 @@
                 <div>
                   <label class="block text-xs font-bold text-navy-900 mb-1">희망 실력 / 타수</label>
                   <select id="draft-level" class="w-full rounded-xl border border-navy-100 px-2.5 py-2 text-xs font-semibold text-navy-900 bg-white">
-                    ${LEVELS.map(l => `<option value="${escapeHTML(l)}" ${d.level === l ? 'selected' : ''}>${escapeHTML(l)}</option>`).join('')}
+                    ${LEVELS.map(l => `<option value="${escapeHTML(l)}" ${normalizeRoomLevel(d.level) === l ? 'selected' : ''}>${escapeHTML(roomLevelLabel(l))}</option>`).join('')}
                   </select>
                 </div>
                 <div>
@@ -4688,9 +4730,8 @@
       const u = state.user;
       const isVip = u.role === 'vip';
       const regions = Array.isArray(u.preferredRegions) ? u.preferredRegions.slice(0, 3) : ['수원시'];
-      const avgScoreOptions = AVG_SCORES.includes(u.avgScore)
-        ? AVG_SCORES
-        : [u.avgScore, ...AVG_SCORES].filter(Boolean);
+      const curAvgScore = normalizeScoreGrade(u.avgScore) || DEFAULT_SCORE_GRADE;
+      const avgScoreOptions = AVG_SCORES;
       const screenOptions = PREFERRED_SCREENS.includes(u.preferredScreen)
         ? PREFERRED_SCREENS
         : [u.preferredScreen, ...PREFERRED_SCREENS].filter(Boolean);
@@ -4852,7 +4893,7 @@
                         id="profile-avg-score"
                         class="w-full rounded-2xl border border-[#DCE6F7] bg-[#F8FAFC] px-3.5 py-3 text-sm font-bold text-[#11264D] focus:outline-none focus:border-[#5E8BE6] transition"
                       >
-                        ${avgScoreOptions.map(sc => `<option value="${escapeHTML(sc)}" ${u.avgScore === sc ? 'selected' : ''}>${escapeHTML(sc)}</option>`).join('')}
+                        ${avgScoreOptions.map(sc => `<option value="${escapeHTML(sc)}" ${curAvgScore === sc ? 'selected' : ''}>${escapeHTML(scoreGradeLabel(sc))}</option>`).join('')}
                       </select>
                     </div>
 
@@ -5135,7 +5176,7 @@
           state.user.avgScore = avgScore;
           state.user.preferredScreen = preferredScreen;
           state.user.bio = bio;
-          state.user.handicapText = bio || `${avgScore} · ${preferredScreen}`;
+          state.user.handicapText = bio || `${scoreGradeLabel(avgScore)} · ${preferredScreen}`;
 
           if (fbAuth) {
             saveProfileBtn.disabled = true;
@@ -5236,7 +5277,7 @@
                 mannerTemp: 36.5,
                 likesReceived: 0,
                 preferredRegions: ['수원시'],
-                avgScore: '92타',
+                avgScore: DEFAULT_SCORE_GRADE,
                 preferredScreen: '골프존파크',
                 bio: '',
                 handicapText: ''
@@ -5360,7 +5401,7 @@
                   <div>
                     <label class="block font-bold text-navy-900 mb-1">희망 실력</label>
                     <select id="edit-level" class="w-full rounded-xl border border-navy-100 px-2.5 py-2 font-semibold text-navy-900 bg-white">
-                      ${LEVELS.map(l => `<option value="${escapeHTML(l)}" ${currentRoom.level === l ? 'selected' : ''}>${escapeHTML(l)}</option>`).join('')}
+                      ${LEVELS.map(l => `<option value="${escapeHTML(l)}" ${normalizeRoomLevel(currentRoom.level) === l ? 'selected' : ''}>${escapeHTML(roomLevelLabel(l))}</option>`).join('')}
                     </select>
                   </div>
                 </div>
@@ -5528,7 +5569,7 @@
               </div>
               <div class="flex items-center justify-between">
                 <span class="font-bold text-slate-500">희망 실력</span>
-                <span class="font-bold text-navy-900">${escapeHTML(currentRoom.level)}</span>
+                <span class="font-bold text-navy-900">${escapeHTML(roomLevelLabel(currentRoom.level))}</span>
               </div>
               <div class="flex items-center justify-between">
                 <span class="font-bold text-slate-500">성별 조건</span>
@@ -5934,7 +5975,7 @@
         mannerTemp: Number(u.mannerTemp || 36.5),
         likesReceived: Number(u.likesReceived || 0),
         preferredRegions: Array.isArray(u.preferredRegions) ? u.preferredRegions.slice(0, 3) : [],
-        avgScore: u.avgScore || '',
+        avgScore: normalizeScoreGrade(u.avgScore) || u.avgScore || '',
         preferredScreen: u.preferredScreen || '',
         bio: u.bio || '',
         handicapText: u.handicapText || ''
@@ -6191,10 +6232,10 @@
         mannerTemp: 36.5,
         likesReceived: 0,
         preferredRegions: [p.region || '수원시'],
-        avgScore: '92타',
+        avgScore: DEFAULT_SCORE_GRADE,
         preferredScreen: '골프존파크',
         bio: `${p.region || '수원시'}에서 즐겁게 라운드하는 ${p.nick}입니다!`,
-        handicapText: '입문/90타대'
+        handicapText: '보기 (91~95타)'
       });
       await cloudRegisterPhone(p.phone);
       // 프로필이 서버에 저장된 것을 확인한 뒤에 로그아웃(인증 대기)으로 넘어감
