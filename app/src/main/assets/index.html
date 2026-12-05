@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-za';
+    const APP_VERSION = '2026.12.05-zb';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1460,11 +1460,8 @@
       return state.rooms
         .filter(room => {
           const st = getRoomStatus(room);
-          const canSeePast = isUserJoined(room) || isUserHost(room);
-          if (st.isPast && !canSeePast) {
-            return false;
-          }
-          if (st.isPast && isOlderThanRoomsWindow(room)) {
+          // 티업 시간이 지난 방은 조인 찾기에 보이지 않음 (내가 참여한 지난 방은 내 조인 > 지난 조인에서 봄)
+          if (st.isPast) {
             return false;
           }
 
@@ -2736,7 +2733,7 @@
                 </div>
                 <div class="space-y-1.5">
                   ${guStores.slice(0, mapGuLimit).map(s => {
-                    const rc = state.rooms.filter(r => r.venueId === s.id || r.venueName === s.name).length;
+                    const rc = state.rooms.filter(r => (r.venueId === s.id || r.venueName === s.name) && !getRoomStatus(r).isPast).length;
                     return `
                       <div class="p-3 rounded-2xl border border-navy-100 bg-white flex items-start justify-between gap-2">
                         <div class="min-w-0">
@@ -4558,6 +4555,7 @@
 
     // 내 조인/채팅 화면 안의 탭: 'joins'(가입 후 참여한 모든 방) / 'chats'(지금 참여 중인 방 채팅)
     var myJoinsSubTab = 'joins';
+    var myJoinsPeriod = 'upcoming';
 
     function renderMyJoinsView(container) {
       if (!state.user.isLoggedIn) {
@@ -4581,12 +4579,6 @@
       const pastRooms = joinedRooms.filter(r => getRoomStatus(r).isPast).sort((a, b) => teeMs(b) - teeMs(a));
       const myRooms = upcomingRooms.concat(pastRooms);
       const sub = myJoinsSubTab === 'chats' ? 'chats' : 'joins';
-      const sectionTitle = (label, count) => `
-        <div class="flex items-center gap-2 px-1 pt-1">
-          <span class="text-xs font-extrabold text-navy-900">${label}</span>
-          <span class="text-[11px] font-bold text-slate-400">${count}곳</span>
-        </div>
-      `;
       const subTabBtn = (id, label, count) => `
         <button type="button" data-myjoins-sub="${id}" class="flex-1 py-2 rounded-xl text-xs font-extrabold ${sub === id ? 'bg-navy-900 text-white' : 'text-slate-500'}">
           ${label} <span class="${sub === id ? 'text-skyacc-400' : 'text-slate-400'}">${count}</span>
@@ -4660,14 +4652,31 @@
 
       let body = '';
       if (sub === 'joins') {
-        body = myRooms.length
-          ? (upcomingRooms.length ? sectionTitle('다가오는 조인', upcomingRooms.length) + upcomingRooms.map(r => joinCard(r, false)).join('') : '')
-            + (pastRooms.length ? sectionTitle('지난 조인', pastRooms.length) + pastRooms.map(r => joinCard(r, true)).join('') : '')
-          : emptyBox('아직 참여한 조인방이 없습니다.', '마음에 드는 스크린 조인방에 신청해 동반자와 채팅해 보세요.', 'myjoins-empty-find-btn', '조인방 둘러보기');
+        const period = myJoinsPeriod === 'past' ? 'past' : 'upcoming';
+        const periodBtn = (id, label, count) => `
+          <button type="button" data-myjoins-period="${id}" class="px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${period === id ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-500 border-navy-100'}">
+            ${label} ${count}
+          </button>
+        `;
+        const periodBar = `
+          <div class="flex gap-2 px-1">
+            ${periodBtn('upcoming', '다가오는 조인', upcomingRooms.length)}
+            ${periodBtn('past', '지난 조인', pastRooms.length)}
+          </div>
+        `;
+        if (period === 'past') {
+          body = periodBar + (pastRooms.length
+            ? pastRooms.map(r => joinCard(r, true)).join('')
+            : `<div class="bg-white rounded-2xl border border-navy-100 p-7 text-center"><p class="text-sm font-bold text-navy-900">지난 조인이 없습니다.</p><p class="text-xs text-slate-500 mt-1">티업 시간이 지난 내 방이 여기에 모입니다.</p></div>`);
+        } else {
+          body = periodBar + (upcomingRooms.length
+            ? upcomingRooms.map(r => joinCard(r, false)).join('')
+            : emptyBox('다가오는 조인이 없습니다.', '마음에 드는 스크린 조인방에 신청해 동반자와 채팅해 보세요.', 'myjoins-empty-find-btn', '조인방 둘러보기'));
+        }
       } else {
         body = upcomingRooms.length
           ? upcomingRooms.map(chatRow).join('')
-          : emptyBox('지금 참여 중인 방의 채팅이 없습니다.', '지난 방의 대화는 내 조인 탭에서 \'지난 채팅 보기\'로 볼 수 있습니다.', 'myjoins-empty-find-btn', '조인방 둘러보기');
+          : emptyBox('지금 참여 중인 방의 채팅이 없습니다.', '지난 방의 대화는 내 조인 > 지난 조인에서 \'지난 채팅 보기\'로 볼 수 있습니다.', 'myjoins-empty-find-btn', '조인방 둘러보기');
       }
 
       container.innerHTML = `
@@ -4694,6 +4703,12 @@
         </div>
       `;
 
+      container.querySelectorAll('[data-myjoins-period]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          myJoinsPeriod = btn.getAttribute('data-myjoins-period');
+          renderMyJoinsView(container);
+        });
+      });
       container.querySelectorAll('[data-myjoins-sub]').forEach(btn => {
         btn.addEventListener('click', () => {
           myJoinsSubTab = btn.getAttribute('data-myjoins-sub');
