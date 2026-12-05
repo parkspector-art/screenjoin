@@ -16,32 +16,49 @@ service cloud.firestore {
     function isAdmin() {
       return isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
+    // 관리자가 삭제(이용 중지)한 계정
+    function isBlocked() {
+      return signedIn() && exists(/databases/$(database)/documents/blockedUsers/$(request.auth.uid));
+    }
+    function isAdminUid(uid) {
+      return exists(/databases/$(database)/documents/admins/$(uid));
+    }
 
-    // 회원 프로필: 본인만 쓰기, 본인과 관리자만 읽기
+    // 회원 프로필: 본인만 쓰기(삭제된 계정 제외), 본인과 관리자만 읽기
+    //  - 삭제는 본인(회원탈퇴) 또는 관리자(다른 관리자 계정은 불가)
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow write: if isMember() && request.auth.uid == uid;
+      allow create, update: if isMember() && request.auth.uid == uid && !isBlocked();
+      allow delete: if (isMember() && request.auth.uid == uid) || (isAdmin() && !isAdminUid(uid));
+    }
+
+    // 관리자가 삭제한 회원 표시: 본인은 확인만, 관리자만 등록·해제
+    match /blockedUsers/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && uid != request.auth.uid && !isAdminUid(uid);
+      allow delete: if isAdmin();
     }
 
     // 아이디 중복 확인용: 누구나 단건 조회, 등록/삭제는 소유자만
     match /loginIds/{loginId} {
       allow get: if signedIn();
-      allow create: if isMember() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isMember() && resource.data.uid == request.auth.uid;
+      allow create: if isMember() && request.resource.data.uid == request.auth.uid && !isBlocked();
+      allow update, delete: if (isMember() && resource.data.uid == request.auth.uid) || isAdmin();
     }
 
     // 휴대폰 번호 중복 확인용 (번호는 해시로만 저장)
     match /phoneIds/{hash} {
       allow get: if signedIn();
-      allow create: if isMember() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isMember() && resource.data.uid == request.auth.uid;
+      allow create: if isMember() && request.resource.data.uid == request.auth.uid && !isBlocked();
+      allow update, delete: if (isMember() && resource.data.uid == request.auth.uid) || isAdmin();
     }
 
     // 닉네임 중복 방지
     match /nicknames/{nicknameKey} {
       allow get: if signedIn();
-      allow create: if isMember() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if isMember() && resource.data.uid == request.auth.uid;
+      allow create: if isMember() && request.resource.data.uid == request.auth.uid && !isBlocked();
+      allow update, delete: if (isMember() && resource.data.uid == request.auth.uid) || isAdmin();
     }
 
     // 관리자 목록: 콘솔에서만 추가, 본인 여부 확인만 허용
@@ -54,8 +71,8 @@ service cloud.firestore {
     //  - 다른 회원은 참여·취소·좋아요(참여자·인원·매너온도)만 변경 가능
     match /rooms/{roomId} {
       allow read: if signedIn();
-      allow create: if isVerified() && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isVerified() && (
+      allow create: if isVerified() && !isBlocked() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isVerified() && !isBlocked() && (
         (resource.data.ownerUid == request.auth.uid
           && request.resource.data.ownerUid == resource.data.ownerUid)
         || request.resource.data.diff(resource.data).affectedKeys()
@@ -70,7 +87,7 @@ service cloud.firestore {
             get(/databases/$(database)/documents/rooms/$(roomId)).data.participantUids;
         }
         allow read: if signedIn() && inRoom();
-        allow create: if isVerified()
+        allow create: if isVerified() && !isBlocked()
           && request.resource.data.uid == request.auth.uid
           && (inRoom() || request.resource.data.senderId == 'system');
       }
