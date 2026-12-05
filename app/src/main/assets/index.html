@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-t';
+    const APP_VERSION = '2026.12.05-u';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -917,11 +917,12 @@
     function getGaugeRankInfo(likes = 0) {
       const n = Number(likes || 0);
       const artSvg = `<svg viewBox="0 0 24 24" class="w-4 h-4 fill-current" aria-hidden="true"><path d="M12 3c-4.5 0-8 2.8-8 6.5 0 2.5 1.5 4.7 3.8 5.8L6.5 20l4.2-2.2c.4 0 .9.2 1.3.2 4.5 0 8-2.8 8-6.5S16.5 3 12 3z"/></svg>`;
-      if (n >= 80) return { name: '고래', badgeClass: 'bg-skyacc-100 text-navy-900 border-skyacc-400', artSvg };
-      if (n >= 60) return { name: '상어', badgeClass: 'bg-navy-100 text-navy-900 border-navy-200', artSvg };
-      if (n >= 40) return { name: '참치', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200', artSvg };
-      if (n >= 20) return { name: '고등어', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200', artSvg };
-      if (n >= 5) return { name: '멸치', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200', artSvg };
+      // 등급 기준: -1 이하 새우, 0~10 멸치, 11~29 고등어, 30~49 참치, 50~99 상어, 100 이상 고래
+      if (n >= 100) return { name: '고래', badgeClass: 'bg-skyacc-100 text-navy-900 border-skyacc-400', artSvg };
+      if (n >= 50) return { name: '상어', badgeClass: 'bg-navy-100 text-navy-900 border-navy-200', artSvg };
+      if (n >= 30) return { name: '참치', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200', artSvg };
+      if (n >= 11) return { name: '고등어', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200', artSvg };
+      if (n >= 0) return { name: '멸치', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200', artSvg };
       return { name: '새우', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200', artSvg };
     }
 
@@ -4601,12 +4602,13 @@
         : [u.preferredScreen, ...PREFERRED_SCREENS].filter(Boolean);
       const mannerTemp = Number(u.mannerTemp || 36.5);
       const likesReceived = typeof u.likesReceived === 'number'
-        ? Math.max(0, u.likesReceived)
-        : 0; // 처음 가입하면 좋아요 0회(게이지 0)에서 시작
+        ? Math.round(u.likesReceived)
+        : 0; // 처음 가입하면 좋아요 0회에서 시작 (멸치 등급), 좋아요는 계속 누적
       const rankInfo = getGaugeRankInfo(likesReceived);
-      // 등급 구간(새우 0~4, 멸치 5~19, 고등어 20~39, 참치 40~59, 상어 60~79, 고래 80~)을
+      // 등급 구간(새우 -1 이하, 멸치 0~10, 고등어 11~29, 참치 30~49, 상어 50~99, 고래 100~)을
       // 게이지에서 같은 너비 6칸으로 나눠, 아래 등급 이름과 막대 위치가 맞도록 계산
-      const gaugeTiers = [0, 5, 20, 40, 60, 80, 100];
+      // (새우 칸은 -10~0, 고래 칸은 100~200 으로 보고 채움)
+      const gaugeTiers = [-10, 0, 11, 30, 50, 100, 200];
       const gaugeSegments = gaugeTiers.length - 1;
       let gaugePercent = 100;
       for (let i = 0; i < gaugeSegments; i++) {
