@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-zf';
+    const APP_VERSION = '2026.12.05-zg';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -181,7 +181,7 @@
     // 서버나 캐시에서 온 방 데이터의 형식을 바로잡음 (잘못된 방 하나로 목록 전체가 깨지지 않게)
     const ROOM_STRING_KEYS = ['title', 'hostId', 'hostName', 'region', 'venueId', 'venueName', 'brand', 'level',
       'teeISO', 'ownerUid', 'password', 'passwordHash', 'hostNote', 'course', 'courseRegion', 'gameMode',
-      'payment', 'genderCondition', 'ageCondition', 'naverMapLink', 'note', 'venueArea', 'venueAddress'];
+      'payment', 'genderCondition', 'ageCondition', 'naverMapLink', 'note', 'venueArea', 'venueAddress', 'venuePhone'];
     // ISO 시각 → 이 기기 기준 날짜(YYYY-MM-DD). 세계 표준시 날짜를 그대로 자르면 한국 새벽엔 하루 전으로 보임
     function localDateText(iso) {
       const d = new Date(iso);
@@ -1833,6 +1833,40 @@
       if (/시$/.test(t[1]) && t[2] && /구$/.test(t[2])) parts.push(t[2]);
       return parts.length > 1 ? parts.join(' ') : '';
     }
+    // 방의 매장 정보(주소·전화): 방에 저장된 값, 없으면 전국 매장 목록에서 찾음 (예전 방)
+    function findRoomStore(room) {
+      if (!room || !storeDb) return null;
+      if (room.venueId && String(room.venueId).startsWith('kr-')) {
+        const byId = storeDb.stores.find(x => x.id === room.venueId);
+        if (byId) return byId;
+      }
+      const name = String(room.venueName || '').replace(/\s+/g, '');
+      if (!name) return null;
+      const same = storeDb.stores.filter(x => x.name.replace(/\s+/g, '') === name);
+      if (same.length === 1) return same[0];
+      if (same.length > 1 && room.venueAddress) {
+        const addr = String(room.venueAddress).replace(/\s+/g, '');
+        return same.find(x => x.address.replace(/\s+/g, '') === addr) || null;
+      }
+      return null;
+    }
+    function roomVenueAddress(room) {
+      if (!room) return '';
+      if (room.venueAddress) return room.venueAddress;
+      const st = findRoomStore(room);
+      return st ? st.address : '';
+    }
+    function roomVenuePhone(room) {
+      if (!room) return '';
+      if (room.venuePhone) return room.venuePhone;
+      const st = findRoomStore(room);
+      if (st && st.phone) return st.phone;
+      // 예전 기본 매장 목록(주소 끝 '문의 ...')
+      const old = getAllScreenStoreDirectory().find(v => (room.venueId && v.id === room.venueId) || v.name === room.venueName);
+      const m = old && String(old.address || '').match(/문의\s*([0-9-]{7,})/);
+      return m ? m[1] : '';
+    }
+
     // 방에 표시할 지역: 매장 주소 기준 시/군/구, 없으면 기존 지역
     function roomAreaLabel(room) {
       if (!room) return '';
@@ -4440,6 +4474,7 @@
         const pickedStore = pickedNational && storeDb ? storeDb.stores.find(x => x.id === state.createDraft.venueId) : null;
         const venueAddress = (pickedStore && pickedStore.address) || state.createDraft.venueAddress || (matchedVenue ? String(matchedVenue.address || '').replace(/\s*\([^)]*\)\s*$/, '') : '');
         const venueArea = pickedStore ? storeAreaLabel(pickedStore) : areaFromAddress(venueAddress);
+        const venuePhone = (pickedStore && pickedStore.phone) || state.createDraft.venuePhone || '';
         const resolvedRegion =
           (pickedStore && pickedStore.region) ||
           (matchedVenue && matchedVenue.region) ||
@@ -4461,6 +4496,7 @@
           venueName,
           venueArea,
           venueAddress,
+          venuePhone,
           brand: state.createDraft.brand,
           course: (state.createDraft.course || '').trim() || '현장 협의 선택',
           totalSpots: Number(state.createDraft.totalSpots || 4),
@@ -5430,6 +5466,16 @@
 
       let unlockedPrivate = !room.isPrivate || isUserJoined(room) || isUserHost(room);
       let isEditingHost = false;
+      if (!storeDb) {
+        // 예전 방의 매장 주소·전화번호를 찾기 위해 매장 목록을 불러온 뒤 한 번 다시 그림
+        loadStoreDb().then(() => {
+          const panel = document.getElementById('modal-panel');
+          const backdrop = document.getElementById('modal-backdrop');
+          if (!storeDb || !panel || !backdrop || backdrop.classList.contains('hidden') || isEditingHost) return;
+          if (panel.querySelector('input:focus, textarea:focus')) return;
+          if (panel.innerHTML.includes(escapeHTML(room.title || '')) ) renderDetail();
+        });
+      }
 
       const renderDetail = () => {
         const currentRoom = state.rooms.find(r => r.id === roomId);
@@ -5627,7 +5673,7 @@
               // 매장이나 지역을 바꾸면 이전 매장 주소 기준 지역 표시는 지움
               if (newVenue !== currentRoom.venueName || newRegion !== currentRoom.region) {
                 currentRoom.venueArea = '';
-                if (newVenue !== currentRoom.venueName) { currentRoom.venueAddress = ''; currentRoom.venueId = null; }
+                if (newVenue !== currentRoom.venueName) { currentRoom.venueAddress = ''; currentRoom.venuePhone = ''; currentRoom.venueId = null; }
               }
               currentRoom.region = newRegion;
               currentRoom.brand = panel.querySelector('#edit-brand').value;
@@ -5687,10 +5733,15 @@
                 <span class="font-bold text-slate-500 shrink-0">지역</span>
                 <span class="font-bold text-navy-900 text-right">${escapeHTML(roomAreaLabel(currentRoom))}</span>
               </div>
-              ${currentRoom.venueAddress ? `
+              ${roomVenueAddress(currentRoom) ? `
               <div class="flex items-start justify-between gap-3">
                 <span class="font-bold text-slate-500 shrink-0">매장 주소</span>
-                <span class="font-semibold text-navy-900 text-right">${escapeHTML(currentRoom.venueAddress)}</span>
+                <span class="font-semibold text-navy-900 text-right">${escapeHTML(roomVenueAddress(currentRoom))}</span>
+              </div>` : ''}
+              ${roomVenuePhone(currentRoom) ? `
+              <div class="flex items-center justify-between gap-3">
+                <span class="font-bold text-slate-500 shrink-0">매장 전화</span>
+                <a href="tel:${escapeHTML(roomVenuePhone(currentRoom).replace(/[^0-9]/g, ''))}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-navy-100 font-bold text-navy-900 hover:bg-skyacc-100/50">☎ ${escapeHTML(roomVenuePhone(currentRoom))}</a>
               </div>` : ''}
               <div class="flex items-center justify-between">
                 <span class="font-bold text-slate-500">스크린 / 코스</span>
