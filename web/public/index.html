@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-zk';
+    const APP_VERSION = '2026.12.05-zl';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -2487,6 +2487,39 @@
       });
     }
 
+    // 조인 찾기 '지역으로 찾기' 스크롤 목록
+    function getRegionPickGroups(keyword) {
+      const kw = String(keyword || '').replace(/\s+/g, '');
+      const groups = REGION_GROUPS.map(g => ({ group: g.group, items: [...g.items] }));
+      const extras = new Set([...Object.keys(EXTRA_REGION_GROUPS), ...state.rooms.map(r => r.region).filter(Boolean)]);
+      extras.forEach(reg => {
+        if (ALL_REGIONS.includes(reg) || reg === '서울시' || reg === '수도권') return;
+        const g = groups.find(x => x.group === getRegionGroupForRegion(reg));
+        if (g && !g.items.includes(reg)) g.items.push(reg);
+      });
+      return groups.map(g => {
+        let items = g.items.sort((a, b) => String(a).localeCompare(String(b), 'ko'));
+        if (kw) items = items.filter(it => it.includes(kw) || g.group.includes(kw));
+        return { group: g.group, items };
+      }).filter(g => g.items.length);
+    }
+    function renderRegionPickListHtml(keyword) {
+      const cur = state.filters.region;
+      const btn = (val, label) => `<button type="button" data-pick-region="${escapeHTML(val)}" class="px-2 py-1.5 rounded-lg text-[11px] font-bold text-center truncate transition ${
+        cur === val ? 'bg-skyacc-500 text-white' : 'bg-navy-50 text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'
+      }">${escapeHTML(label)}</button>`;
+      const groups = getRegionPickGroups(keyword);
+      if (!groups.length) return `<div class="py-4 text-center text-[11px] text-slate-400">'${escapeHTML(keyword)}' 지역이 없어요.</div>`;
+      return (keyword ? '' : `<div class="grid grid-cols-1">${btn('ALL', '지역 전체')}</div>`) + groups.map(g => `
+        <div>
+          <div class="flex items-center justify-between px-0.5 py-0.5">
+            <span class="text-[10px] font-extrabold text-slate-500">${escapeHTML(g.group)}</span>
+            ${(g.group === '서울시' || g.group === '수도권') ? `<button type="button" data-pick-region="${escapeHTML(g.group)}" class="text-[10px] font-bold ${cur === g.group ? 'text-skyacc-500' : 'text-navy-800'}">${escapeHTML(g.group)} 전체</button>` : ''}
+          </div>
+          <div class="grid grid-cols-4 gap-1">${g.items.map(it => btn(it, it)).join('')}</div>
+        </div>`).join('');
+    }
+
     function renderFeedView(container) {
       const filteredRooms = getFilteredRooms();
       const preferredRegions = state.user.preferredRegions || [];
@@ -2592,17 +2625,14 @@
 
           <div class="bg-white rounded-2xl p-3 border border-navy-100 space-y-2.5 shadow-2xs">
             <div class="grid grid-cols-1 gap-2">
-              <select id="filter-region" ${mode === 'mine' ? 'hidden' : ''} class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500">
-                <option value="ALL">지역 전체 (${ALL_REGIONS.length}개 권역)</option>
-                ${REGION_GROUPS.map(g => {
-                  const items = [...g.items].sort((a, b) => String(a).localeCompare(String(b), 'ko'));
-                  return `
-                    <optgroup label="${escapeHTML(g.group)}">
-                      ${items.map(item => `<option value="${escapeHTML(item)}" ${state.filters.region === item ? 'selected' : ''}>${escapeHTML(item)}</option>`).join('')}
-                    </optgroup>
-                  `;
-                }).join('')}
-              </select>
+              <div id="region-search-box" ${mode === 'mine' ? 'hidden' : ''} class="space-y-1.5">
+                <div class="flex items-center justify-between px-0.5">
+                  <span class="text-[11px] font-extrabold text-navy-900">지역으로 찾기</span>
+                  ${state.filters.region !== 'ALL' ? `<button type="button" id="region-search-clear" class="px-2 py-0.5 rounded-full bg-skyacc-500 text-white text-[10px] font-bold">${escapeHTML(state.filters.region)} ✕</button>` : `<span class="text-[10px] text-slate-400">지역 전체</span>`}
+                </div>
+                <input id="filter-region-search" type="search" autocomplete="off" placeholder="지역 이름 검색 (예: 강남, 수원, 부산)" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+                <div id="region-pick-list" class="max-h-48 overflow-y-auto rounded-xl border border-navy-100 bg-white p-1.5 space-y-1.5"></div>
+              </div>
 
               <div class="grid grid-cols-2 gap-2">
                 <select id="filter-brand" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-2.5 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500">
@@ -2667,8 +2697,24 @@
         });
       });
 
-      container.querySelector('#filter-region').addEventListener('change', (e) => {
-        state.filters.region = e.target.value;
+      const regionPickList = container.querySelector('#region-pick-list');
+      const regionSearch = container.querySelector('#filter-region-search');
+      const drawRegionPick = () => {
+        regionPickList.innerHTML = renderRegionPickListHtml(regionSearch.value.trim());
+        regionPickList.querySelectorAll('[data-pick-region]').forEach(b => {
+          b.addEventListener('click', () => {
+            state.filters.region = b.getAttribute('data-pick-region');
+            state.filters.selectedVenueId = null;
+            saveState();
+            renderFeedView(container);
+          });
+        });
+      };
+      drawRegionPick();
+      regionSearch.addEventListener('input', drawRegionPick);
+      const regionClear = container.querySelector('#region-search-clear');
+      if (regionClear) regionClear.addEventListener('click', () => {
+        state.filters.region = 'ALL';
         state.filters.selectedVenueId = null;
         saveState();
         renderFeedView(container);
@@ -2754,18 +2800,8 @@
       return best;
     }
 
-    let mapGuLimit = 40;
     function renderMapView(container) {
       const directory = getAllScreenStoreDirectory();
-      // 서울 구별 매장 (전국매장 엑셀 → stores-kr.json)
-      if (!storeDb) {
-        loadStoreDb().then(() => { if (storeDb && state.activeTab === 'map' && container.isConnected) renderMapView(container); });
-      }
-      const seoulStores = storeDb ? storeDb.stores.filter(s => s.sido === '서울특별시') : null;
-      const seoulGuCounts = new Map();
-      (seoulStores || []).forEach(s => seoulGuCounts.set(s.sgg, (seoulGuCounts.get(s.sgg) || 0) + 1));
-      const mapGu = state.filters.mapGu || null;
-      const guStores = mapGu && seoulStores ? seoulStores.filter(s => s.sgg === mapGu) : [];
       const myGu = myLocation ? myLocation.gu : null;
       const mapVenues = myGu
         ? directory.filter(v => v.region === myGu).slice(0, 10)
@@ -2868,51 +2904,6 @@
             }
           </div>
 
-          <div class="bg-white rounded-2xl p-3.5 border border-navy-100 space-y-2.5">
-            <div class="flex items-center justify-between">
-              <div>
-                <div class="text-sm font-extrabold text-navy-900">서울 구별 스크린골프 매장</div>
-                <div class="text-[11px] text-slate-500">${seoulStores ? `서울 ${seoulStores.length.toLocaleString()}곳 · 구를 누르면 매장 목록이 나와요` : '매장 목록을 불러오는 중…'}</div>
-              </div>
-            </div>
-            ${seoulStores ? `
-              <div class="grid grid-cols-4 gap-1.5">
-                ${SEOUL_GU_LIST.map(g => {
-                  const active = mapGu === g;
-                  return `<button type="button" data-map-gu="${escapeHTML(g)}" class="w-full text-center truncate px-1 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                    active ? 'bg-skyacc-500 text-white' : 'bg-navy-50 text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'
-                  }">${escapeHTML(g)} <span class="${active ? 'text-white/80' : 'text-slate-400'} font-semibold">${seoulGuCounts.get(g) || 0}</span></button>`;
-                }).join('')}
-              </div>
-              ${mapGu ? `
-                <div class="flex items-center justify-between px-0.5 pt-1">
-                  <span class="text-xs font-extrabold text-navy-900">${escapeHTML(mapGu)} 매장 ${guStores.length}곳</span>
-                  <button type="button" id="map-gu-close" class="text-[11px] font-bold text-slate-400">접기</button>
-                </div>
-                <div class="space-y-1.5">
-                  ${guStores.slice(0, mapGuLimit).map(s => {
-                    const rc = state.rooms.filter(r => (r.venueId === s.id || r.venueName === s.name) && !getRoomStatus(r).isPast).length;
-                    return `
-                      <div class="p-3 rounded-2xl border border-navy-100 bg-white flex items-start justify-between gap-2">
-                        <div class="min-w-0">
-                          <div class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(s.name)}${rc ? ` <span class="ml-1 px-1.5 py-0.5 rounded-full bg-skyacc-500 text-white text-[10px]">${rc}방</span>` : ''}</div>
-                          <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(s.address)}</div>
-                          ${s.phone
-                            ? `<a href="tel:${escapeHTML(s.phone.replace(/[^0-9]/g, ''))}" class="inline-block text-[11px] font-bold text-navy-800 mt-0.5">☎ ${escapeHTML(s.phone)}</a>`
-                            : `<div class="text-[11px] text-slate-400 mt-0.5">☎ 전화번호 없음</div>`}
-                        </div>
-                        <div class="flex flex-col gap-1 shrink-0">
-                          <button type="button" data-map-store-create="${escapeHTML(s.id)}" class="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[10px] font-bold">방 만들기</button>
-                          <a href="https://map.naver.com/p/search/${encodeURIComponent(s.name + ' ' + (s.address || '').split(',')[0])}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-lg bg-navy-50 border border-navy-100 text-navy-900 text-[10px] font-bold text-center">지도</a>
-                        </div>
-                      </div>`;
-                  }).join('')}
-                  ${guStores.length > mapGuLimit ? `<button type="button" id="map-gu-more" class="w-full py-2.5 rounded-xl bg-navy-50 border border-navy-100 text-navy-900 text-xs font-bold">더 보기 (${(guStores.length - mapGuLimit).toLocaleString()}곳 남음)</button>` : ''}
-                </div>
-              ` : ''}
-            ` : ''}
-          </div>
-
           <div id="map-room-list" class="space-y-3">
             ${
               venueRooms.length
@@ -2978,12 +2969,11 @@
               inSeoul: nearest.km <= 7
             };
             state.filters.selectedVenueId = null;
-            state.filters.mapGu = nearest.gu;
             saveState();
             renderMapView(container);
             showToast(myLocation.inSeoul
-              ? `현재 위치는 서울 ${nearest.gu} 부근입니다. ${nearest.gu} 매장을 보여드려요.`
-              : `현재 위치가 서울 밖이라 가장 가까운 ${nearest.gu} 매장을 보여드려요.`, 'success');
+              ? `현재 위치는 서울 ${nearest.gu} 부근입니다.`
+              : `현재 위치가 서울 밖이라 가장 가까운 ${nearest.gu} 기준으로 보여드려요.`, 'success');
           },
           (err) => {
             locBtn.disabled = false;
@@ -3023,41 +3013,6 @@
           switchTab('create');
         });
       }
-
-      container.querySelectorAll('[data-map-gu]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const g = btn.getAttribute('data-map-gu');
-          state.filters.mapGu = state.filters.mapGu === g ? null : g;
-          mapGuLimit = 40;
-          saveState();
-          renderMapView(container);
-          const head = container.querySelector('#map-gu-close');
-          if (head && state.filters.mapGu) head.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        });
-      });
-      const guClose = container.querySelector('#map-gu-close');
-      if (guClose) guClose.addEventListener('click', () => { state.filters.mapGu = null; saveState(); renderMapView(container); });
-      const guMore = container.querySelector('#map-gu-more');
-      if (guMore) guMore.addEventListener('click', () => {
-        const y = window.scrollY;
-        mapGuLimit += 40;
-        renderMapView(container);
-        window.scrollTo(0, y);
-      });
-      container.querySelectorAll('[data-map-store-create]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const s = storeDb && storeDb.stores.find(x => x.id === btn.getAttribute('data-map-store-create'));
-          if (!s) return;
-          state.createDraft.region = s.region;
-          state.createDraft.venueName = s.name;
-          state.createDraft.venueId = s.id;
-          state.createDraft.venueAddress = s.address || '';
-          state.createDraft.venuePhone = s.phone || '';
-          if (s.brand && BRANDS.includes(s.brand)) state.createDraft.brand = s.brand;
-          saveState();
-          switchTab('create');
-        });
-      });
 
       bindRoomCardClicks(container.querySelector('#map-room-list'));
     }
