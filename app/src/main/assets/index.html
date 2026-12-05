@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-r';
+    const APP_VERSION = '2026.12.05-s';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1291,7 +1291,36 @@
       const roomMap = (state.roomLikes && state.roomLikes[roomId]) || {};
       const myMap = roomMap[state.user.id] || {};
       const key = targetParticipant.id || targetParticipant.name;
+      if (Array.isArray(targetParticipant.likedBy) && targetParticipant.likedBy.includes(state.user.id)) return true;
       return Boolean(myMap[key]);
+    }
+
+    // 좋아요를 누른 사람 목록을 참여자 정보(likedBy)에 함께 저장해서, 받은 사람 기기에서도 집계되게 함
+    function setParticipantLikedBy(targetParticipant, liked) {
+      const list = Array.isArray(targetParticipant.likedBy) ? targetParticipant.likedBy.filter(Boolean) : [];
+      const me = state.user.id;
+      const next = list.filter(id => id !== me);
+      if (liked) next.push(me);
+      targetParticipant.likedBy = next;
+    }
+
+    // 내가 참여했던 모든 조인방에서 나에게 눌린 좋아요 수를 세어 매너온도 게이지에 반영
+    function recomputeMyLikesReceived(roomLists) {
+      if (!state.user.isLoggedIn) return false;
+      const seen = new Map();
+      roomLists.forEach(list => (list || []).forEach(r => { if (r && r.id) seen.set(r.id, r); }));
+      let total = 0;
+      seen.forEach((room) => {
+        const me = (room.participants || []).find(p => p && ((claudeUid && p.uid === claudeUid) || p.id === state.user.id));
+        if (me && Array.isArray(me.likedBy)) {
+          total += new Set(me.likedBy.filter(id => id && id !== state.user.id)).size;
+        }
+      });
+      const temp = Number((36.5 + total * 0.1).toFixed(1));
+      if (state.user.likesReceived === total && Number(state.user.mannerTemp) === temp) return false;
+      state.user.likesReceived = total;
+      state.user.mannerTemp = temp;
+      return true;
     }
 
     function toggleParticipantLikeInRoom(room, targetParticipant) {
@@ -1329,6 +1358,7 @@
 
       if (alreadyLiked) {
         delete state.roomLikes[room.id][state.user.id][key];
+        setParticipantLikedBy(targetParticipant, false);
         targetParticipant.temp = Number((Number(targetParticipant.temp || 36.5) - 0.1).toFixed(1));
         if (room.hostId === targetParticipant.id || room.hostName === targetParticipant.name) {
           room.hostTemp = targetParticipant.temp;
@@ -1339,6 +1369,7 @@
       }
 
       state.roomLikes[room.id][state.user.id][key] = true;
+      setParticipantLikedBy(targetParticipant, true);
       targetParticipant.temp = Number((Number(targetParticipant.temp || 36.5) + 0.1).toFixed(1));
       if (room.hostId === targetParticipant.id || room.hostName === targetParticipant.name) {
         room.hostTemp = targetParticipant.temp;
@@ -6379,9 +6410,20 @@
         const localKeys = new Set(localList.map(participantKey));
         const merged = new Map((server.participants || []).map(p => [participantKey(p), p]));
         let participantsChanged = false;
+        const prevObjMap = new Map(prevList.map(p => [participantKey(p), p]));
         localList.forEach((p) => {
           const k = participantKey(p);
           if (prevMap.get(k) !== JSON.stringify(p)) {
+            // 좋아요(likedBy): 다른 사람이 동시에 누른 좋아요가 지워지지 않게 내 변경분만 합침
+            const serverP = merged.get(k);
+            const prevP = prevObjMap.get(k);
+            const localLikes = Array.isArray(p.likedBy) ? p.likedBy : [];
+            if (serverP && Array.isArray(serverP.likedBy)) {
+              const prevLikes = prevP && Array.isArray(prevP.likedBy) ? prevP.likedBy : [];
+              const removed = new Set(prevLikes.filter(id => !localLikes.includes(id)));
+              const union = Array.from(new Set([...serverP.likedBy, ...localLikes])).filter(id => !removed.has(id));
+              p = { ...p, likedBy: union };
+            }
             merged.set(k, p);
             participantsChanged = true;
           }
@@ -6636,6 +6678,7 @@
           const list = snap.docs.map(d => normalizeRoom(d.data(), d.id)).filter(Boolean);
           myHistoryRooms = new Map(list.map(r => [r.id, r]));
           mergeHistoryRooms(prevIds);
+          recomputeMyLikesReceived([list]);
           saveState();
           rerenderAfterCloud();
         }, (err) => {
