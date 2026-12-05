@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-i';
+    const APP_VERSION = '2026.12.05-j';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -891,6 +891,7 @@
       for (const g of REGION_GROUPS) {
         if (g.items.includes(regionName)) return g.group;
       }
+      if (EXTRA_REGION_GROUPS[regionName]) return EXTRA_REGION_GROUPS[regionName];
       return '수도권';
     }
 
@@ -1561,66 +1562,175 @@
       });
     }
 
+    // ===== 전국 스크린골프 매장 목록 (공공데이터 · stores-kr.json) =====
+    const STORE_ZONES = ['수도권', '강원권', '충청권', '전라권', '경상권', '제주권'];
+    const SIDO_INFO = {
+      '서울': { zone: '수도권', metro: true, label: '서울', region: '' },
+      '인천': { zone: '수도권', metro: true, label: '인천', region: '인천시' },
+      '경기': { zone: '수도권', metro: false },
+      '강원': { zone: '강원권', metro: false },
+      '대전': { zone: '충청권', metro: true, label: '대전', region: '대전시' },
+      '세종': { zone: '충청권', metro: true, label: '세종', region: '세종시' },
+      '충북': { zone: '충청권', metro: false },
+      '충남': { zone: '충청권', metro: false },
+      '광주': { zone: '전라권', metro: true, label: '광주광역시', region: '광주광역시' },
+      '전북': { zone: '전라권', metro: false },
+      '전남': { zone: '전라권', metro: false },
+      '전남광주': { zone: '전라권', metro: false },
+      '부산': { zone: '경상권', metro: true, label: '부산', region: '부산시' },
+      '대구': { zone: '경상권', metro: true, label: '대구', region: '대구시' },
+      '울산': { zone: '경상권', metro: true, label: '울산', region: '울산시' },
+      '경북': { zone: '경상권', metro: false },
+      '경남': { zone: '경상권', metro: false },
+      '제주': { zone: '제주권', metro: false }
+    };
+    const SIDO_PREFIXES = [
+      ['서울', '서울'], ['부산', '부산'], ['대구', '대구'], ['인천', '인천'], ['광주', '광주'], ['대전', '대전'],
+      ['울산', '울산'], ['세종', '세종'], ['경기', '경기'], ['강원', '강원'],
+      ['충청북', '충북'], ['충북', '충북'], ['충청남', '충남'], ['충남', '충남'],
+      ['전라북', '전북'], ['전북', '전북'], ['전남광주', '전남광주'], ['전라남', '전남'], ['전남', '전남'],
+      ['경상북', '경북'], ['경북', '경북'], ['경상남', '경남'], ['경남', '경남'], ['제주', '제주']
+    ];
+    // 주소 → { sido, zone, city(도시 단위), district(구) , region(조인방 지역 이름) }
+    function parseStoreArea(address) {
+      const tokens = String(address || '').replace(/[(),]/g, ' ').trim().split(/\s+/);
+      const first = tokens[0] || '';
+      const hit = SIDO_PREFIXES.find(([p]) => first.startsWith(p));
+      if (!hit) return null;
+      const sido = hit[1];
+      const info = SIDO_INFO[sido];
+      if (info.metro) {
+        const t1 = tokens[1] || '';
+        const district = sido !== '세종' && /[구군]$/.test(t1) ? t1 : '';
+        const region = sido === '서울' ? district : info.region;
+        return { sido, zone: info.zone, city: info.label, district, region, metroCity: true };
+      }
+      const city = tokens[1] || '';
+      // 2026 통합: 광주광역시 주소가 '전남광주통합특별시 ○구'로 바뀜
+      if (sido === '전남광주' && /구$/.test(city)) {
+        return { sido, zone: info.zone, city: '광주', district: city, region: '광주광역시', metroCity: true };
+      }
+      if (!/[시군]$/.test(city)) return null;
+      const t2 = tokens[2] || '';
+      const district = /시$/.test(city) && /구$/.test(t2) ? t2 : '';
+      return { sido, zone: info.zone, city, district, region: city };
+    }
+    const EXTRA_REGION_GROUPS = {};
+    function guessStoreBrand(name) {
+      const n = String(name || '').replace(/\s+/g, '');
+      if (/골프존파크/.test(n)) return '골프존파크';
+      if (/투비전/.test(n)) return '골프존 투비전';
+      if (/골프존/i.test(n)) return '골프존';
+      if (/프렌즈.*Q|퀀텀/.test(n)) return '프렌즈스크린Q';
+      if (/프렌즈|카카오/.test(n)) return '프렌즈스크린';
+      if (/SG골프|에스지골프/i.test(n)) return 'SG골프';
+      if (/QED|큐이디/i.test(n)) return 'QED';
+      if (/비전플러스/.test(n)) return '비전플러스';
+      return '';
+    }
+    let nationalStoresCache = null;
+    let nationalStoresMeta = null;
+    let nationalStoresPromise = null;
+    function loadNationalStores() {
+      if (nationalStoresCache) return Promise.resolve(nationalStoresCache);
+      if (nationalStoresPromise) return nationalStoresPromise;
+      nationalStoresPromise = fetch('stores-kr.json', { cache: 'no-cache' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          const rows = (data && Array.isArray(data.stores)) ? data.stores : [];
+          nationalStoresMeta = data ? { updated: data.updated || '', source: data.source || '' } : null;
+          nationalStoresCache = rows.map(row => {
+            const [id, name, address, phone] = row;
+            const area = parseStoreArea(address);
+            if (!area || !name) return null;
+            const group = area.sido === '서울' ? '서울시' : area.zone;
+            if (area.region && !ALL_REGIONS.includes(area.region) && !EXTRA_REGION_GROUPS[area.region]) {
+              EXTRA_REGION_GROUPS[area.region] = group === '서울시' ? '수도권' : group;
+            }
+            return {
+              id: 'kr-' + id,
+              name,
+              region: area.region || area.city,
+              gu: area.sido === '서울' ? area.district : '',
+              brand: guessStoreBrand(name),
+              address,
+              phone: phone || '',
+              area,
+              national: true
+            };
+          }).filter(Boolean);
+          return nationalStoresCache;
+        })
+        .catch(() => {
+          nationalStoresCache = [];
+          return nationalStoresCache;
+        });
+      return nationalStoresPromise;
+    }
+    function getStorePhone(store) {
+      if (store.phone) return store.phone;
+      const m = String(store.address || '').match(/문의\s*([0-9-]{7,})/);
+      return m ? m[1] : '';
+    }
+
     function openStorePickerModal(onPickStore) {
-      const directory = getAllScreenStoreDirectory();
-
-      let selectedGroup = 'ALL';
-      let selectedSubArea = 'ALL';
-      let keyword = (state.createDraft.venueName || '').trim();
-
-      const getSubAreasForGroup = (grp) => {
-        if (!grp || grp === 'ALL') return [];
-        const sortKo = (arr) => [...arr].sort((a, b) => String(a).localeCompare(String(b), 'ko'));
-        if (grp === '서울시') {
-          return sortKo(SEOUL_GU_LIST);
-        }
-        const sourceGroup = grp === '경기도' ? '수도권' : grp;
-        const groupObj = REGION_GROUPS.find(g => g.group === sourceGroup);
-        const fromGroup = groupObj ? groupObj.items : [];
-        const fromDirectory = directory
-          .filter(s => getRegionGroupForRegion(s.region) === sourceGroup && s.region !== '서울시')
-          .map(s => s.region);
-        const mergedAreas = Array.from(new Set([...fromGroup, ...fromDirectory]));
-        return sortKo(mergedAreas);
+      const curated = getAllScreenStoreDirectory().map(s => ({ ...s, area: parseStoreArea(s.address) }))
+        .filter(s => s.area);
+      const normName = (n) => String(n || '').replace(/[\s()·]/g, '').toLowerCase();
+      const buildDirectory = () => {
+        const nat = nationalStoresCache || [];
+        const seen = new Set(curated.map(s => normName(s.name) + '|' + s.area.city));
+        const extra = nat.filter(s => !seen.has(normName(s.name) + '|' + s.area.city));
+        return [...curated, ...extra];
       };
+      let directory = buildDirectory();
+      const loading = !nationalStoresCache;
+      if (loading) {
+        loadNationalStores().then(() => {
+          directory = buildDirectory();
+          const stillOpen = document.getElementById('store-picker-search');
+          if (stillOpen) renderStorePicker();
+        });
+      }
+
+      let selZone = 'ALL';
+      let selCity = 'ALL';
+      let selDistrict = 'ALL';
+      let keyword = (state.createDraft.venueName || '').trim();
+      const LIST_LIMIT = 150;
+      const sortKo = (arr) => [...arr].sort((a, b) => String(a).localeCompare(String(b), 'ko'));
+      const countBy = (list, keyFn) => {
+        const m = new Map();
+        list.forEach(s => { const k = keyFn(s); if (k) m.set(k, (m.get(k) || 0) + 1); });
+        return m;
+      };
+      const chip = (attr, value, label, active, count) => `
+        <button type="button" ${attr}="${escapeHTML(value)}"
+          class="w-full text-center truncate px-2 py-1.5 rounded-lg text-[11px] font-bold transition ${
+            active ? 'bg-skyacc-500 text-white' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'
+          }">${escapeHTML(label)}${count != null ? ` <span class="${active ? 'text-white/80' : 'text-slate-400'} font-semibold">${count}</span>` : ''}</button>`;
 
       const renderStorePicker = () => {
-        const subAreas = getSubAreasForGroup(selectedGroup);
-        const list = directory.filter(store => {
-          const storeGroup = getRegionGroupForRegion(store.region);
-          const targetGroup = selectedGroup === '경기도' ? '수도권' : selectedGroup;
-          const matchesGroup =
-            selectedGroup === 'ALL' ||
-            storeGroup === targetGroup ||
-            (targetGroup === '수도권' && store.region === '서울시');
-          const matchesSubArea =
-            selectedGroup === 'ALL' ||
-            selectedSubArea === 'ALL' ||
-            (selectedGroup === '서울시' ? getSeoulGuFromStore(store) === selectedSubArea : store.region === selectedSubArea);
-          const q = keyword.trim().toLowerCase();
-          const storeGu = getSeoulGuFromStore(store);
-          const matchesKeyword =
-            !q ||
-            String(store.name || '').toLowerCase().includes(q) ||
-            String(store.region || '').toLowerCase().includes(q) ||
-            String(storeGu || '').toLowerCase().includes(q) ||
-            String(store.address || '').toLowerCase().includes(q) ||
-            String(store.brand || '').toLowerCase().includes(q);
-          return matchesGroup && matchesSubArea && matchesKeyword;
-        });
-
-        const subAreaLabel = selectedGroup === '서울시'
-          ? '서울시 25개 구별 구분'
-          : selectedGroup === '경기도'
-          ? '경기도 모든 도시별 구분'
-          : `${selectedGroup} 모든 도시별 구분`;
-        const isButtonGridGroup = selectedGroup !== 'ALL';
-        const pickerRegionGroups = REGION_GROUPS.map(g => (
-          g.group === '수도권' ? { ...g, group: '경기도' } : g
-        ));
+        const inZone = selZone === 'ALL' ? directory : directory.filter(s => s.area.zone === selZone);
+        // 도시 목록: 광역시(서울·인천 등) 먼저, 그다음 도의 시·군
+        const cityCounts = countBy(inZone, s => s.area.city);
+        const cityMetro = new Map(inZone.map(s => [s.area.city, !!s.area.metroCity]));
+        const cities = [...cityCounts.keys()].sort((a, b) =>
+          (cityMetro.get(b) ? 1 : 0) - (cityMetro.get(a) ? 1 : 0) || String(a).localeCompare(String(b), 'ko'));
+        const inCity = selCity === 'ALL' ? inZone : inZone.filter(s => s.area.city === selCity);
+        const districtCounts = selCity === 'ALL' ? new Map() : countBy(inCity, s => s.area.district);
+        const districts = sortKo([...districtCounts.keys()]);
+        const inDistrict = selDistrict === 'ALL' ? inCity : inCity.filter(s => s.area.district === selDistrict);
+        const q = keyword.trim().toLowerCase().replace(/\s+/g, '');
+        const list = q
+          ? inDistrict.filter(s => [s.name, s.address, s.area.city, s.area.district, s.brand, getStorePhone(s)]
+              .some(v => String(v || '').toLowerCase().replace(/\s+/g, '').includes(q)))
+          : inDistrict;
+        const shown = list.slice(0, LIST_LIMIT);
+        const zoneCounts = countBy(directory, s => s.area.zone);
 
         openModal(`
-          <div class="p-5 space-y-3.5">
+          <div class="p-5 space-y-3">
             <div class="flex items-center justify-between">
               <div>
                 <span class="text-[10px] font-extrabold text-skyacc-500 uppercase tracking-wider">STORE PICKER</span>
@@ -1630,106 +1740,75 @@
             </div>
 
             <div class="relative">
-              <input
-                id="store-picker-search"
-                type="text"
-                value="${escapeHTML(keyword)}"
-                placeholder="매장명, 서울시 자치구, 브랜드 검색"
-                class="w-full rounded-xl border border-navy-200 bg-navy-50/40 pl-3.5 pr-9 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500 focus:bg-white"
-              />
-              <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
-                ${svgIcon('search', 'w-4 h-4')}
-              </span>
+              <input id="store-picker-search" type="text" value="${escapeHTML(keyword)}"
+                placeholder="매장명, 지역, 전화번호 검색"
+                class="w-full rounded-xl border border-navy-200 bg-navy-50/40 pl-3.5 pr-9 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500 focus:bg-white" />
+              <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">${svgIcon('search', 'w-4 h-4')}</span>
             </div>
 
-            <div class="grid grid-cols-4 gap-1.5 pb-0.5">
-              ${['ALL', ...pickerRegionGroups.map(g => g.group)].map(grp => {
-                const active = selectedGroup === grp;
-                return `
-                  <button
-                    type="button"
-                    data-store-group="${escapeHTML(grp)}"
+            <div>
+              <div class="text-[11px] font-extrabold text-navy-900 mb-1 px-0.5">① 권역</div>
+              <div class="grid grid-cols-4 gap-1.5">
+                ${['ALL', ...STORE_ZONES].map(z => {
+                  const active = selZone === z;
+                  return `<button type="button" data-store-zone="${escapeHTML(z)}"
                     class="w-full px-2 py-1.5 rounded-xl text-[11px] font-bold text-center transition ${
-                      active
-                        ? 'bg-navy-900 text-white'
-                        : 'bg-navy-50 text-navy-800 border border-navy-100 hover:bg-navy-100/60'
-                    }"
-                  >${grp === 'ALL' ? '전국' : escapeHTML(grp)}</button>
-                `;
-              }).join('')}
+                      active ? 'bg-navy-900 text-white' : 'bg-navy-50 text-navy-800 border border-navy-100 hover:bg-navy-100/60'
+                    }">${z === 'ALL' ? '전국' : escapeHTML(z)}${z !== 'ALL' && zoneCounts.get(z) ? ` <span class="${active ? 'text-white/70' : 'text-slate-400'} font-semibold">${zoneCounts.get(z)}</span>` : ''}</button>`;
+                }).join('')}
+              </div>
             </div>
 
-            ${
-              selectedGroup !== 'ALL' && subAreas.length
-                ? `
-                  <div class="bg-navy-50/80 rounded-2xl p-2.5 border border-navy-100 space-y-1.5">
-                    <div class="flex items-center justify-between px-0.5">
-                      <span class="text-[11px] font-extrabold text-navy-900">${escapeHTML(subAreaLabel)}</span>
-                      <span class="text-[10px] font-bold text-slate-500">${selectedSubArea === 'ALL' ? '전체' : escapeHTML(selectedSubArea)}</span>
-                    </div>
-                    <div class="${isButtonGridGroup ? 'grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-44 overflow-y-auto pr-0.5' : 'flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5'}">
-                      <button
-                        type="button"
-                        data-store-subarea="ALL"
-                        class="${isButtonGridGroup ? 'w-full text-center' : 'shrink-0'} px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                          selectedSubArea === 'ALL'
-                            ? 'bg-skyacc-500 text-white'
-                            : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'
-                        }"
-                      >전체</button>
-                      ${subAreas.map(area => {
-                        const active = selectedSubArea === area;
-                        return `
-                          <button
-                            type="button"
-                            data-store-subarea="${escapeHTML(area)}"
-                            class="${isButtonGridGroup ? 'w-full text-center truncate' : 'shrink-0'} px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                              active
-                                ? 'bg-skyacc-500 text-white'
-                                : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'
-                            }"
-                          >${escapeHTML(area)}</button>
-                        `;
-                      }).join('')}
-                    </div>
-                  </div>
-                `
-                : ''
-            }
+            ${selZone !== 'ALL' && cities.length ? `
+              <div class="bg-navy-50/80 rounded-2xl p-2.5 border border-navy-100">
+                <div class="text-[11px] font-extrabold text-navy-900 mb-1.5 px-0.5">② ${escapeHTML(selZone)} 시·도 / 도시</div>
+                <div class="grid grid-cols-3 gap-1.5 max-h-32 overflow-y-auto pr-0.5">
+                  ${chip('data-store-city', 'ALL', '전체', selCity === 'ALL', null)}
+                  ${cities.map(c => chip('data-store-city', c, c, selCity === c, cityCounts.get(c))).join('')}
+                </div>
+              </div>` : ''}
+
+            ${selCity !== 'ALL' && districts.length ? `
+              <div class="bg-skyacc-100/30 rounded-2xl p-2.5 border border-navy-100">
+                <div class="text-[11px] font-extrabold text-navy-900 mb-1.5 px-0.5">③ ${escapeHTML(selCity)} 구별</div>
+                <div class="grid grid-cols-3 gap-1.5 max-h-28 overflow-y-auto pr-0.5">
+                  ${chip('data-store-district', 'ALL', '전체', selDistrict === 'ALL', null)}
+                  ${districts.map(d => chip('data-store-district', d, d, selDistrict === d, districtCounts.get(d))).join('')}
+                </div>
+              </div>` : ''}
+
+            <div class="flex items-center justify-between px-0.5">
+              <span class="text-[11px] font-bold text-slate-500">매장 <span class="text-skyacc-500 font-extrabold">${list.length.toLocaleString()}</span>곳${loading && !nationalStoresCache ? ' · 전국 목록 불러오는 중…' : ''}</span>
+              ${nationalStoresMeta && nationalStoresMeta.updated ? `<span class="text-[10px] text-slate-400">공공데이터 ${escapeHTML(nationalStoresMeta.updated)} 기준</span>` : ''}
+            </div>
 
             <div class="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
-              ${
-                list.length
-                  ? list.map(store => {
-                      const sGroup = getRegionGroupForRegion(store.region);
-                      const sGu = getSeoulGuFromStore(store);
-                      const areaBadgeText = sGroup === '서울시'
-                        ? (sGu ? `서울시 · ${sGu}` : '서울시')
-                        : `${sGroup} · ${store.region}`;
-                      return `
-                        <button
-                          type="button"
-                          data-pick-store-id="${escapeHTML(store.id)}"
-                          class="w-full text-left p-3 rounded-2xl border border-navy-100 hover:border-skyacc-500 hover:bg-skyacc-100/30 transition flex items-start justify-between gap-2 bg-white"
-                        >
-                          <div class="min-w-0">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="px-2 py-0.5 rounded-md bg-navy-100 text-navy-900 text-[10px] font-bold">${escapeHTML(areaBadgeText)}</span>
-                              <span class="px-2 py-0.5 rounded-md bg-skyacc-100 text-navy-900 text-[10px] font-bold">${escapeHTML(store.brand)}</span>
-                            </div>
-                            <div class="text-xs font-extrabold text-navy-950 mt-1 truncate">${escapeHTML(store.name)}</div>
-                            <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(store.address)}</div>
-                          </div>
-                          <span class="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[10px] font-bold shrink-0 mt-1">선택</span>
-                        </button>
-                      `;
-                    }).join('')
-                  : `
-                    <div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">
-                      검색 조건에 맞는 스크린 매장이 없습니다.
+              ${shown.length ? shown.map(store => {
+                const a = store.area;
+                const areaText = [a.city, a.district].filter(Boolean).join(' ');
+                const phone = getStorePhone(store);
+                const addr = store.national ? store.address : String(store.address || '').replace(/\s*\([^)]*\)\s*$/, '');
+                return `
+                  <button type="button" data-pick-store-id="${escapeHTML(store.id)}"
+                    class="w-full text-left p-3 rounded-2xl border border-navy-100 hover:border-skyacc-500 hover:bg-skyacc-100/30 transition flex items-start justify-between gap-2 bg-white">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-2 py-0.5 rounded-md bg-navy-100 text-navy-900 text-[10px] font-bold">${escapeHTML(a.zone)} · ${escapeHTML(areaText)}</span>
+                        ${store.brand ? `<span class="px-2 py-0.5 rounded-md bg-skyacc-100 text-navy-900 text-[10px] font-bold">${escapeHTML(store.brand)}</span>` : ''}
+                      </div>
+                      <div class="text-xs font-extrabold text-navy-950 mt-1 truncate">${escapeHTML(store.name)}</div>
+                      <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(addr)}</div>
+                      ${phone ? `<div class="text-[11px] font-bold text-navy-800 mt-0.5">☎ ${escapeHTML(phone)}</div>` : ''}
                     </div>
-                  `
-              }
+                    <span class="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[10px] font-bold shrink-0 mt-1">선택</span>
+                  </button>`;
+              }).join('') + (list.length > shown.length ? `
+                <div class="py-3 text-center text-[11px] text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">
+                  ${(list.length - shown.length).toLocaleString()}곳이 더 있어요. 지역을 고르거나 검색어를 입력해 주세요.
+                </div>` : '') : `
+                <div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">
+                  ${loading && !nationalStoresCache ? '전국 매장 목록을 불러오는 중입니다…' : '검색 조건에 맞는 스크린 매장이 없습니다.'}
+                </div>`}
             </div>
           </div>
         `, (panel) => {
@@ -1745,22 +1824,27 @@
               renderStorePicker();
             });
           }
-
-          panel.querySelectorAll('[data-store-group]').forEach(btn => {
+          panel.querySelectorAll('[data-store-zone]').forEach(btn => {
             btn.addEventListener('click', () => {
-              selectedGroup = btn.getAttribute('data-store-group');
-              selectedSubArea = 'ALL';
+              selZone = btn.getAttribute('data-store-zone');
+              selCity = 'ALL';
+              selDistrict = 'ALL';
               renderStorePicker();
             });
           });
-
-          panel.querySelectorAll('[data-store-subarea]').forEach(btn => {
+          panel.querySelectorAll('[data-store-city]').forEach(btn => {
             btn.addEventListener('click', () => {
-              selectedSubArea = btn.getAttribute('data-store-subarea');
+              selCity = btn.getAttribute('data-store-city');
+              selDistrict = 'ALL';
               renderStorePicker();
             });
           });
-
+          panel.querySelectorAll('[data-store-district]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              selDistrict = btn.getAttribute('data-store-district');
+              renderStorePicker();
+            });
+          });
           panel.querySelectorAll('[data-pick-store-id]').forEach(btn => {
             btn.addEventListener('click', () => {
               const sid = btn.getAttribute('data-pick-store-id');
