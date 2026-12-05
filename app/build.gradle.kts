@@ -4,6 +4,12 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+// 앱 화면(index.html)의 APP_VERSION 을 그대로 버전 이름으로 사용
+val appVersionName: String = Regex("APP_VERSION = '([^']+)'")
+    .find(file("src/main/assets/index.html").readText())?.groupValues?.get(1) ?: "1.0.0"
+// GitHub Actions 실행 번호를 버전 번호로 사용 (새 APK가 항상 더 높은 번호 → 덮어 설치 가능)
+val appVersionCode: Int = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.screenjoin.app"
     compileSdk = 35
@@ -12,8 +18,18 @@ android {
         applicationId = "com.screenjoin.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    // 어느 컴퓨터에서 빌드해도 같은 서명 → 웹에서 받은 새 APK를 기존 앱 위에 그대로 설치
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("signing/screenjoin-debug.jks")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
