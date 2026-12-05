@@ -315,11 +315,12 @@
     const SCORE_GRADES = [
       { name: '알바트로스', range: '69타 이하', max: 69 },
       { name: '이글', range: '70~75타', max: 75 },
-      { name: '버디', range: '76~84타', max: 84 },
-      { name: '파', range: '85~90타', max: 90 },
-      { name: '보기', range: '91~95타', max: 95 },
-      { name: '더블', range: '96~100타', max: 100 },
-      { name: '트리플', range: '101타 이상', max: Infinity }
+      { name: '버디', range: '76~80타', max: 80 },
+      { name: '파', range: '81~85타', max: 85 },
+      { name: '보기', range: '86~90타', max: 90 },
+      { name: '더블', range: '91~95타', max: 95 },
+      { name: '트리플', range: '96~100타', max: 100 },
+      { name: '더블파', range: '101타 이상', max: Infinity }
     ];
     const DEFAULT_SCORE_GRADE = '보기';
     const AVG_SCORES = SCORE_GRADES.map(g => g.name);
@@ -330,16 +331,16 @@
     const OLD_SCORE_MAP = {
       '70대 (72~79타)': '이글',
       '80대 (80~89타)': '파',
-      '92타': '보기',
-      '90대 초중반 (90~94타)': '보기',
-      '90대 후반 (95~99타)': '더블',
-      '100돌이 (100~109타)': '트리플',
-      '입문/초보 (110타+)': '트리플',
-      '백돌이/초보': '트리플',
-      '90타대': '보기',
+      '92타': '더블',
+      '90대 초중반 (90~94타)': '더블',
+      '90대 후반 (95~99타)': '트리플',
+      '100돌이 (100~109타)': '더블파',
+      '입문/초보 (110타+)': '더블파',
+      '백돌이/초보': '더블파',
+      '90타대': '더블',
       '80타대': '파',
       '싱글/무관': '버디',
-      '입문/90타대': '보기'
+      '입문/90타대': '더블'
     };
     function scoreGradeFromNumber(n) {
       const g = SCORE_GRADES.find(x => n <= x.max);
@@ -3709,7 +3710,7 @@
                 avgScore: DEFAULT_SCORE_GRADE,
                 preferredScreen: '골프존파크',
                 bio: `${reg}에서 즐겁게 라운드하는 ${nick}입니다!`,
-                handicapText: '보기 (91~95타)'
+                handicapText: '보기 (86~90타)'
               };
               saveState();
               closeModal();
@@ -6242,7 +6243,7 @@
         avgScore: DEFAULT_SCORE_GRADE,
         preferredScreen: '골프존파크',
         bio: `${p.region || '수원시'}에서 즐겁게 라운드하는 ${p.nick}입니다!`,
-        handicapText: '보기 (91~95타)'
+        handicapText: '보기 (86~90타)'
       });
       await cloudRegisterPhone(p.phone);
       // 프로필이 서버에 저장된 것을 확인한 뒤에 로그아웃(인증 대기)으로 넘어감
