@@ -1576,6 +1576,7 @@
       '광주': { zone: '전라권', metro: true, label: '광주광역시', region: '광주광역시' },
       '전북': { zone: '전라권', metro: false },
       '전남': { zone: '전라권', metro: false },
+      '전남광주': { zone: '전라권', metro: false },
       '부산': { zone: '경상권', metro: true, label: '부산', region: '부산시' },
       '대구': { zone: '경상권', metro: true, label: '대구', region: '대구시' },
       '울산': { zone: '경상권', metro: true, label: '울산', region: '울산시' },
@@ -1587,7 +1588,7 @@
       ['서울', '서울'], ['부산', '부산'], ['대구', '대구'], ['인천', '인천'], ['광주', '광주'], ['대전', '대전'],
       ['울산', '울산'], ['세종', '세종'], ['경기', '경기'], ['강원', '강원'],
       ['충청북', '충북'], ['충북', '충북'], ['충청남', '충남'], ['충남', '충남'],
-      ['전라북', '전북'], ['전북', '전북'], ['전라남', '전남'], ['전남', '전남'],
+      ['전라북', '전북'], ['전북', '전북'], ['전남광주', '전남광주'], ['전라남', '전남'], ['전남', '전남'],
       ['경상북', '경북'], ['경북', '경북'], ['경상남', '경남'], ['경남', '경남'], ['제주', '제주']
     ];
     // 주소 → { sido, zone, city(도시 단위), district(구) , region(조인방 지역 이름) }
@@ -1602,9 +1603,13 @@
         const t1 = tokens[1] || '';
         const district = sido !== '세종' && /[구군]$/.test(t1) ? t1 : '';
         const region = sido === '서울' ? district : info.region;
-        return { sido, zone: info.zone, city: info.label, district, region };
+        return { sido, zone: info.zone, city: info.label, district, region, metroCity: true };
       }
       const city = tokens[1] || '';
+      // 2026 통합: 광주광역시 주소가 '전남광주통합특별시 ○구'로 바뀜
+      if (sido === '전남광주' && /구$/.test(city)) {
+        return { sido, zone: info.zone, city: '광주', district: city, region: '광주광역시', metroCity: true };
+      }
       if (!/[시군]$/.test(city)) return null;
       const t2 = tokens[2] || '';
       const district = /시$/.test(city) && /구$/.test(t2) ? t2 : '';
@@ -1709,7 +1714,7 @@
         const inZone = selZone === 'ALL' ? directory : directory.filter(s => s.area.zone === selZone);
         // 도시 목록: 광역시(서울·인천 등) 먼저, 그다음 도의 시·군
         const cityCounts = countBy(inZone, s => s.area.city);
-        const cityMetro = new Map(inZone.map(s => [s.area.city, SIDO_INFO[s.area.sido].metro]));
+        const cityMetro = new Map(inZone.map(s => [s.area.city, !!s.area.metroCity]));
         const cities = [...cityCounts.keys()].sort((a, b) =>
           (cityMetro.get(b) ? 1 : 0) - (cityMetro.get(a) ? 1 : 0) || String(a).localeCompare(String(b), 'ko'));
         const inCity = selCity === 'ALL' ? inZone : inZone.filter(s => s.area.city === selCity);
