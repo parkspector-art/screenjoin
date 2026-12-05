@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-s';
+    const APP_VERSION = '2026.12.05-t';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1195,7 +1195,7 @@
           phoneVerified: false
         };
         if (typeof mergedUser.likesReceived !== 'number') {
-          mergedUser.likesReceived = Math.max(0, Math.round((Number(mergedUser.mannerTemp || 36.5) - 35.0) * 10));
+          mergedUser.likesReceived = 0;
         }
         if (!Array.isArray(mergedUser.preferredRegions) || mergedUser.preferredRegions.length === 0) {
           mergedUser.preferredRegions = ['수원시'];
@@ -3568,6 +3568,7 @@
                 phoneVerified: false,
                 signedUpAt: new Date().toISOString(),
                 mannerTemp: 36.5,
+                likesReceived: 0,
                 preferredRegions: [reg],
                 avgScore: '92타',
                 preferredScreen: '골프존파크',
@@ -4601,7 +4602,7 @@
       const mannerTemp = Number(u.mannerTemp || 36.5);
       const likesReceived = typeof u.likesReceived === 'number'
         ? Math.max(0, u.likesReceived)
-        : Math.max(0, Math.round((mannerTemp - 35.0) * 10));
+        : 0; // 처음 가입하면 좋아요 0회(게이지 0)에서 시작
       const rankInfo = getGaugeRankInfo(likesReceived);
       // 등급 구간(새우 0~4, 멸치 5~19, 고등어 20~39, 참치 40~59, 상어 60~79, 고래 80~)을
       // 게이지에서 같은 너비 6칸으로 나눠, 아래 등급 이름과 막대 위치가 맞도록 계산
@@ -5137,6 +5138,7 @@
                 id: 'me-user',
                 nickname: '',
                 mannerTemp: 36.5,
+                likesReceived: 0,
                 preferredRegions: ['수원시'],
                 avgScore: '92타',
                 preferredScreen: '골프존파크',
