@@ -11,6 +11,14 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+rem 최신 안드로이드 설치 파일(APK)을 받아 public\screenjoin.apk 로 넣기 (웹의 '앱 설치' 메뉴에서 내려받음)
+where git >nul 2>nul
+if errorlevel 1 (
+  echo  [i] Git이 없어 최신 APK는 건너뜁니다. 웹의 '앱 설치'에는 홈 화면 추가 안내만 보입니다.
+) else (
+  git fetch --quiet origin apk-download && git show FETCH_HEAD:screenjoin.apk > public\screenjoin.apk.tmp && move /y public\screenjoin.apk.tmp public\screenjoin.apk >nul && echo  [i] 최신 APK를 넣었습니다.
+  if exist public\screenjoin.apk.tmp del public\screenjoin.apk.tmp
+)
 call npx --yes firebase-tools@13 login
 call npx --yes firebase-tools@13 deploy --only hosting,firestore:rules --project screenjoin-9ffa3
 echo.

@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,3 +34,17 @@ jobs:
         with:
           name: screenjoin-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      # main 에 합쳐진 최신 APK를 apk-download 브랜치에 한 개만 올려 둠
+      # → 웹 배포할 때 web/public/screenjoin.apk 로 복사되어 누구나 웹에서 받을 수 있음
+      - name: 웹 배포용 APK 올리기 (apk-download 브랜치)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p /tmp/apk-out && cd /tmp/apk-out
+          cp "$GITHUB_WORKSPACE"/app/build/outputs/apk/debug/*.apk screenjoin.apk
+          git init -q -b apk-download
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add screenjoin.apk
+          git commit -q -m "최신 APK (${GITHUB_SHA::7}, 실행 #${GITHUB_RUN_NUMBER})"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" apk-download
