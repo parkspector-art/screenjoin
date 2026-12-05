@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-q';
+    const APP_VERSION = '2026.12.05-r';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1415,7 +1415,7 @@
     function renderHeader() {
       const logoEl = document.getElementById('header-logo-icon');
       const rightEl = document.getElementById('header-right-status');
-      // 등급 배지(관리자 / VIP회원 / 일반회원): 닉네임 바로 밑에 작게 표시
+      // 관리자 배지: 닉네임(또는 로그인 버튼) 바로 밑에 작게 표시
       const badgeCls = 'px-1.5 py-[1px] rounded-md text-[9px] leading-tight font-extrabold tracking-tight border transition';
       const adminBtnHtml = isAdminSession()
         ? `<button id="header-admin-btn" type="button" class="${badgeCls} bg-white/10 hover:bg-white/20 text-white border-white/20">관리자</button>`
@@ -1438,30 +1438,14 @@
         return;
       }
 
-      const isVip = state.user.role === 'vip';
-      const gradeBtnHtml = isVip
-        ? `<button id="header-vip-btn" type="button" class="${badgeCls} bg-skyacc-500/20 hover:bg-skyacc-500/30 text-skyacc-100 border-skyacc-400/40">VIP회원</button>`
-        : `<button id="header-member-btn" type="button" class="${badgeCls} bg-white/5 hover:bg-white/15 text-slate-200 border-white/15">일반회원</button>`;
       rightEl.innerHTML = `
         <div class="flex flex-col items-end gap-1">
           <button id="header-profile-btn" type="button" class="px-2.5 py-1 rounded-xl bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold flex items-center gap-1.5 border border-white/10">
             <span class="max-w-[90px] truncate">${escapeHTML(state.user.nickname)}</span>
           </button>
-          <div class="flex items-center gap-1">
-            ${adminBtnHtml}
-            ${gradeBtnHtml}
-          </div>
+          ${adminBtnHtml ? `<div class="flex items-center gap-1">${adminBtnHtml}</div>` : ''}
         </div>
       `;
-
-      const vipBtn = rightEl.querySelector('#header-vip-btn');
-      if (vipBtn) {
-        vipBtn.addEventListener('click', openVipModal);
-      }
-      const memberBtn = rightEl.querySelector('#header-member-btn');
-      if (memberBtn) {
-        memberBtn.addEventListener('click', openVipModal);
-      }
 
       rightEl.querySelector('#header-profile-btn').addEventListener('click', () => {
         switchTab('profile');
@@ -4588,8 +4572,25 @@
         ? Math.max(0, u.likesReceived)
         : Math.max(0, Math.round((mannerTemp - 35.0) * 10));
       const rankInfo = getGaugeRankInfo(likesReceived);
-      const maxLikes = 100;
-      const gaugePercent = Math.max(0, Math.min(100, (likesReceived / maxLikes) * 100));
+      // 등급 구간(새우 0~4, 멸치 5~19, 고등어 20~39, 참치 40~59, 상어 60~79, 고래 80~)을
+      // 게이지에서 같은 너비 6칸으로 나눠, 아래 등급 이름과 막대 위치가 맞도록 계산
+      const gaugeTiers = [0, 5, 20, 40, 60, 80, 100];
+      const gaugeSegments = gaugeTiers.length - 1;
+      let gaugePercent = 100;
+      for (let i = 0; i < gaugeSegments; i++) {
+        const lo = gaugeTiers[i];
+        const hi = gaugeTiers[i + 1];
+        if (likesReceived < hi) {
+          gaugePercent = ((i + (likesReceived - lo) / (hi - lo)) / gaugeSegments) * 100;
+          break;
+        }
+      }
+      gaugePercent = Math.max(0, Math.min(100, gaugePercent));
+      const gaugeTierNames = ['새우', '멸치', '고등어', '참치', '상어', '고래'];
+      const nextTierIdx = gaugeTiers.slice(1, gaugeSegments).findIndex(t => likesReceived < t);
+      const gaugeNextText = nextTierIdx >= 0
+        ? `${gaugeTierNames[nextTierIdx + 1]}까지 ${gaugeTiers[nextTierIdx + 1] - likesReceived}회`
+        : '최고 등급';
 
       container.innerHTML = `
         <div class="space-y-3">
@@ -4653,15 +4654,19 @@
                   ${u.email ? `<div class="-mt-2 text-[11px] font-semibold text-slate-500">이메일 · ${escapeHTML(u.email)}</div>` : ''}
 
                   <div class="rounded-2xl bg-navy-50/90 border border-[#DCE6F7] p-4 space-y-2.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <div class="flex items-center gap-2 min-w-0">
+                    <div class="flex items-center justify-between gap-1.5">
+                      <div class="flex items-center gap-1.5 min-w-0">
                         <span class="w-8 h-8 rounded-xl bg-white border border-[#DCE6F7] text-[#11264D] flex items-center justify-center shrink-0 shadow-2xs" title="${escapeHTML(rankInfo.name)} 등급 그림">
                           ${rankInfo.artSvg}
                         </span>
-                        <span class="text-xs font-extrabold text-[#11264D] truncate">매너온도 게이지</span>
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border shrink-0 ${rankInfo.badgeClass}">${escapeHTML(rankInfo.name)} 등급</span>
+                        <span class="text-xs font-extrabold text-[#11264D] whitespace-nowrap shrink-0">매너온도 게이지</span>
                       </div>
-                      <span class="text-sm font-extrabold text-skyacc-500 tabular-nums shrink-0">좋아요 ${likesReceived}회</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border whitespace-nowrap shrink-0 ${rankInfo.badgeClass}">${escapeHTML(rankInfo.name)} 등급</span>
+                    </div>
+
+                    <div class="flex items-center justify-between gap-2 text-[11px] font-bold tabular-nums">
+                      <span class="text-skyacc-500 font-extrabold">좋아요 ${likesReceived}회</span>
+                      <span class="text-slate-500">${gaugeNextText}</span>
                     </div>
 
                     <div class="relative w-full h-3 rounded-full bg-white border border-[#DCE6F7] overflow-hidden shadow-inner">
@@ -4669,15 +4674,11 @@
                         class="h-full rounded-full bg-gradient-to-r from-skyacc-400 via-skyacc-500 to-navy-900 transition-all duration-300"
                         style="width: ${gaugePercent.toFixed(1)}%;"
                       ></div>
+                      ${[1, 2, 3, 4, 5].map(i => `<span class="absolute top-0 bottom-0 w-px bg-[#DCE6F7]" style="left: ${((i / 6) * 100).toFixed(3)}%;"></span>`).join('')}
                     </div>
 
-                    <div class="flex items-center justify-between text-[10px] font-semibold text-slate-500 tabular-nums">
-                      <span>새우</span>
-                      <span>멸치</span>
-                      <span>고등어</span>
-                      <span>참치</span>
-                      <span>상어</span>
-                      <span>고래</span>
+                    <div class="grid grid-cols-6 text-center text-[10px] font-semibold text-slate-500">
+                      ${gaugeTierNames.map(t => `<span class="${t === rankInfo.name ? 'text-[#11264D] font-extrabold' : ''}">${t}</span>`).join('')}
                     </div>
                   </div>
 
