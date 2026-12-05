@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-y';
+    const APP_VERSION = '2026.12.05-z';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -6141,6 +6141,10 @@
           };
         }
         try { await fbUser.getIdToken(true); } catch (e) { /* 인증 상태를 보안 규칙에 반영 */ }
+        if (await isBlockedAccount(fbUser)) {
+          await ensureGuestSession();
+          return { ok: false, message: BLOCKED_MESSAGE };
+        }
         await switchCloudUser(fbUser, { loadProfile: true });
         cloudClaimNickname(state.user.nickname);
         return { ok: true };
@@ -7073,11 +7077,174 @@
               <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(r.email || r.phone || '-')}</div>
               ${memberAgeText(r) ? `<div class="text-[11px] text-slate-400 tabular-nums">${escapeHTML(memberAgeText(r).replace(/^ · /, ''))}</div>` : ''}
             </div>
-            <div class="text-[10px] font-semibold text-slate-400 shrink-0 tabular-nums">${escapeHTML(r.signedUpAt ? localDateText(r.signedUpAt) : '')}</div>
+            <div class="flex flex-col items-end gap-1.5 shrink-0">
+              <div class="text-[10px] font-semibold text-slate-400 tabular-nums">${escapeHTML(r.signedUpAt ? localDateText(r.signedUpAt) : '')}</div>
+              ${cloudDb && r.key && !String(r.key).startsWith('local:') && r.key !== claudeUid
+                ? `<button type="button" data-admin-del="${escapeHTML(r.key)}" class="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-bold border border-red-200 transition">회원 삭제</button>`
+                : ''}
+            </div>
           </div>
         `;
       }).join('');
     }
+
+    // ===== 관리자: 회원 삭제 =====
+    // 앱에서는 로그인 계정(Firebase 인증) 자체는 지울 수 없으므로
+    //  1) blockedUsers/{uid} 에 '이용 중지' 표시 → 같은 이메일로 로그인해도 바로 로그아웃
+    //  2) 회원 정보(users)·닉네임·아이디·휴대폰 등록 삭제
+    //  3) 그 회원이 만든 예정된 조인방 삭제, 참여 중인 예정된 방에서 빼기
+    function openAdminDeleteConfirm(row) {
+      if (!isAdminSession() || !cloudDb || !row || !row.key) return;
+      if (row.key === claudeUid) {
+        showToast('내 관리자 계정은 삭제할 수 없습니다.', 'error');
+        return;
+      }
+      const nick = String(row.nickname || '').trim();
+      const needText = nick || '삭제';
+      adminModalOpen = false;
+      openModal(`
+        <div class="p-5 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-red-600">회원 삭제</h3>
+            <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+          </div>
+          <div class="rounded-2xl border border-red-200 bg-red-50 p-3.5 space-y-1">
+            <div class="text-sm font-extrabold text-navy-950">${escapeHTML(nick || '(닉네임 없음)')}</div>
+            <div class="text-[11px] text-slate-600 break-all">${escapeHTML(row.email || row.phone || '-')}</div>
+            ${row.signedUpAt ? `<div class="text-[11px] text-slate-500">가입일 ${escapeHTML(localDateText(row.signedUpAt))}</div>` : ''}
+          </div>
+          <div class="text-xs text-slate-700 leading-relaxed space-y-1">
+            <p>이 회원을 삭제하면:</p>
+            <p>· 회원 정보와 닉네임이 지워집니다.</p>
+            <p>· 이 회원이 만든 예정된 조인방이 삭제되고, 참여 중인 방에서 빠집니다.</p>
+            <p>· 같은 이메일로 다시 로그인할 수 없게 막힙니다.</p>
+            <p class="font-bold text-red-600">삭제한 뒤에는 되돌릴 수 없습니다.</p>
+          </div>
+          <div class="space-y-1.5">
+            <label for="admin-del-confirm" class="block text-[11px] font-bold text-navy-900">확인을 위해 <span class="text-red-600">${escapeHTML(needText)}</span> 을(를) 똑같이 입력해 주세요.</label>
+            <input id="admin-del-confirm" type="text" autocomplete="off" class="w-full rounded-xl border border-navy-200 bg-navy-50/40 px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-red-400 focus:bg-white" />
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button type="button" id="admin-del-cancel" class="py-2.5 rounded-xl bg-navy-50 hover:bg-navy-100 text-navy-900 text-xs font-bold border border-navy-100">취소</button>
+            <button type="button" id="admin-del-ok" disabled class="py-2.5 rounded-xl bg-red-600 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed">삭제하기</button>
+          </div>
+        </div>
+      `, (panel) => {
+        const inp = panel.querySelector('#admin-del-confirm');
+        const ok = panel.querySelector('#admin-del-ok');
+        const cancel = panel.querySelector('#admin-del-cancel');
+        const matches = () => inp && inp.value.trim() === needText;
+        if (inp) inp.addEventListener('input', () => { ok.disabled = !matches(); });
+        if (cancel) cancel.addEventListener('click', () => openAdminModal({ keepSearch: true }));
+        if (ok) {
+          ok.addEventListener('click', async () => {
+            if (!matches() || ok.disabled) return;
+            ok.disabled = true;
+            cancel.disabled = true;
+            ok.textContent = '삭제 중…';
+            const res = await adminDeleteMember(row);
+            if (res.ok) {
+              showToast(`${nick || '회원'} 님을 삭제했습니다.`, 'success');
+              openAdminModal({ keepSearch: true });
+            } else {
+              showToast(res.message, 'error');
+              ok.textContent = '삭제하기';
+              ok.disabled = !matches();
+              cancel.disabled = false;
+            }
+          });
+        }
+        if (inp) setTimeout(() => { try { inp.focus(); } catch (e) { /* 무시 */ } }, 50);
+      });
+    }
+
+    async function adminDeleteMember(row) {
+      const uid = String(row.key || '');
+      if (!cloudDb || !isAppAdmin || !uid || uid === claudeUid) {
+        return { ok: false, message: '관리자만 회원을 삭제할 수 있습니다.' };
+      }
+      const db = cloudDb;
+      try {
+        // 1) 다시 로그인하지 못하게 이용 중지 표시 (가장 먼저)
+        await withTimeout(db.doc('blockedUsers/' + uid).set({
+          nickname: String(row.nickname || ''),
+          email: String(row.email || ''),
+          loginId: String(row.loginId || ''),
+          blockedAt: new Date().toISOString(),
+          blockedBy: claudeUid
+        }), 10000);
+
+        // 2) 이 회원이 만든 예정된 방 삭제
+        const owned = await withTimeout(db.collection('rooms').where('ownerUid', '==', uid).get(), 15000);
+        for (const d of owned.docs) {
+          const room = normalizeRoom(JSON.parse(JSON.stringify(d.data() || {})), d.id);
+          if (room && getRoomStatus(room).isPast) continue;
+          await db.doc('rooms/' + d.id).delete();
+          const idx = (state.rooms || []).findIndex(r => r && r.id === d.id);
+          if (idx >= 0) state.rooms.splice(idx, 1);
+          delete lastSyncedRooms[d.id];
+        }
+
+        // 3) 참여 중인 예정된 방에서 빼기
+        const joined = await withTimeout(db.collection('rooms').where('participantUids', 'array-contains', uid).get(), 15000);
+        for (const d of joined.docs) {
+          const room = normalizeRoom(JSON.parse(JSON.stringify(d.data() || {})), d.id);
+          if (!room || getRoomStatus(room).isPast) continue;
+          const ref = db.doc('rooms/' + d.id);
+          await db.runTransaction(async (tx) => {
+            const snap = await tx.get(ref);
+            if (!snap.exists) return;
+            const data = snap.data() || {};
+            const list = Array.isArray(data.participants) ? data.participants : [];
+            const left = list.filter(p => !(p && p.uid === uid && !p.isHost));
+            if (left.length === list.length) return;
+            tx.update(ref, {
+              participants: left,
+              participantUids: left.map(p => p && p.uid).filter(Boolean),
+              currentPlayers: Math.max(1, Number(data.currentPlayers || 2) - (list.length - left.length))
+            });
+          });
+        }
+
+        // 4) 닉네임·아이디·휴대폰 등록 해제
+        const releaseIfOwned = async (ref) => {
+          try {
+            const snap = await ref.get();
+            if (snap.exists && (snap.data() || {}).uid === uid) await ref.delete();
+          } catch (e) { /* 하나 실패해도 계속 */ }
+        };
+        const nk = nicknameKey(row.nickname);
+        if (nk) await releaseIfOwned(db.doc('nicknames/' + nk));
+        if (row.loginId) await releaseIfOwned(db.doc('loginIds/' + row.loginId));
+        const h = row.phone ? await phoneHash(row.phone) : null;
+        if (h) await releaseIfOwned(db.doc('phoneIds/' + h));
+
+        // 5) 회원 정보 삭제
+        await withTimeout(db.doc('users/' + uid).delete(), 10000);
+        saveState();
+        rerenderAfterCloud();
+        return { ok: true };
+      } catch (err) {
+        console.warn('[스크린조인] 회원 삭제 실패', err);
+        const code = String((err && err.code) || '');
+        if (code.includes('permission-denied')) {
+          return { ok: false, message: '삭제 권한이 없습니다. 서버 보안 규칙이 최신인지 확인해 주세요.' };
+        }
+        return { ok: false, message: '회원을 삭제하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.' + (code ? ` (${code})` : '') };
+      }
+    }
+
+    // 관리자가 삭제(이용 중지)한 계정인지 확인
+    async function isBlockedAccount(fbUser) {
+      if (!cloudDb || !fbUser || fbUser.isAnonymous) return false;
+      try {
+        const snap = await withTimeout(cloudDb.doc('blockedUsers/' + fbUser.uid).get(), 10000);
+        return snap.exists;
+      } catch (e) {
+        return false;
+      }
+    }
+    var BLOCKED_MESSAGE = '관리자에 의해 삭제된 계정입니다. 이 이메일로는 로그인할 수 없습니다.';
 
     function refreshAdminModal() {
       if (!adminModalOpen) return;
@@ -7090,7 +7257,7 @@
       }
     }
 
-    function openAdminModal() {
+    function openAdminModal(opts) {
       if (!isAdminSession()) return;
       if (cloudDb && !isAppAdmin) {
         openModal(`
@@ -7107,7 +7274,7 @@
         return;
       }
       adminModalOpen = true;
-      adminSearch = '';
+      if (!opts || !opts.keepSearch) adminSearch = '';
       if (!cloudDb) {
         adminRows = Object.values(state.accounts || {})
           .filter(a => a && a.loginId)
@@ -7140,9 +7307,19 @@
       `, (panel) => {
         const inp = panel.querySelector('#admin-member-search');
         if (inp) {
+          inp.value = adminSearch;
           inp.addEventListener('input', (e) => {
             adminSearch = e.target.value;
             refreshAdminModal();
+          });
+        }
+        const listEl = panel.querySelector('#admin-member-list');
+        if (listEl) {
+          listEl.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-admin-del]');
+            if (!btn) return;
+            const row = adminRows.find(r => r.key === btn.getAttribute('data-admin-del'));
+            if (row) openAdminDeleteConfirm(row);
           });
         }
         refreshAdminModal();
@@ -7178,6 +7355,14 @@
             fbUser = auth.currentUser;
           } else {
             try { await fbUser.getIdToken(true); } catch (e) { /* 무시 */ }
+            if (await isBlockedAccount(fbUser)) {
+              await auth.signOut();
+              await auth.signInAnonymously();
+              fbUser = auth.currentUser;
+              state.user = { ...createInitialState().user };
+              saveState();
+              setTimeout(() => showToast(BLOCKED_MESSAGE, 'error'), 300);
+            }
           }
         }
         await switchCloudUser(fbUser, { loadProfile: !fbUser.isAnonymous });
