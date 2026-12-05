@@ -144,18 +144,18 @@
   <div id="app" class="app-shell">
     <!-- 상단 헤더 -->
     <header class="sticky top-0 z-30 bg-navy-900 text-white px-4 py-3 flex items-center justify-between shadow-md">
-      <button id="brand-home-btn" type="button" class="flex items-center gap-2.5 text-left focus:outline-none">
-        <div id="header-logo-icon" class="w-9 h-9 rounded-xl bg-navy-800 border border-skyacc-500/40 flex items-center justify-center shadow-inner"></div>
-        <div>
+      <button id="brand-home-btn" type="button" class="flex items-center gap-2.5 text-left focus:outline-none min-w-0">
+        <div id="header-logo-icon" class="w-9 h-9 shrink-0 rounded-xl bg-navy-800 border border-skyacc-500/40 flex items-center justify-center shadow-inner"></div>
+        <div class="min-w-0">
           <div class="flex items-center gap-1.5">
-            <span class="font-extrabold tracking-tight text-base text-white">스크린조인</span>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-skyacc-500 text-white tracking-wider">SCREEN</span>
+            <span class="font-extrabold tracking-tight text-base text-white whitespace-nowrap">스크린조인</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-skyacc-500 text-white tracking-wider" id="header-screen-badge">SCREEN</span>
           </div>
-          <p class="text-[11px] text-navy-100/80 leading-tight">실시간 스크린골프 동반자 매칭</p>
+          <p class="text-[11px] text-navy-100/80 leading-tight truncate">실시간 스크린골프 동반자 매칭</p>
         </div>
       </button>
 
-      <div id="header-right-status" class="flex items-center gap-2"></div>
+      <div id="header-right-status" class="flex items-center gap-1.5 shrink-0 ml-2"></div>
     </header>
 
     <!-- 토스트 메시지 배너 -->
@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-x';
+    const APP_VERSION = '2026.12.05-y';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1476,36 +1476,34 @@
     function renderHeader() {
       const logoEl = document.getElementById('header-logo-icon');
       const rightEl = document.getElementById('header-right-status');
-      // 관리자 배지: 닉네임(또는 로그인 버튼) 바로 밑에 작게 표시
-      const badgeCls = 'px-1.5 py-[1px] rounded-md text-[9px] leading-tight font-extrabold tracking-tight border transition';
+      // 관리자 버튼: 닉네임(또는 로그인 버튼) 옆에 닉네임과 같은 크기로 표시
       const adminBtnHtml = isAdminSession()
-        ? `<button id="header-admin-btn" type="button" class="${badgeCls} bg-white/10 hover:bg-white/20 text-white border-white/20">관리자</button>`
+        ? `<button id="header-admin-btn" type="button" class="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/20 whitespace-nowrap transition">관리자</button>`
         : '';
       if (logoEl) {
         logoEl.innerHTML = svgIcon('golf', 'w-5 h-5 text-skyacc-400');
       }
+      // 관리자 버튼이 보일 때는 자리가 좁아 SCREEN 표시를 숨김
+      const screenBadge = document.getElementById('header-screen-badge');
+      if (screenBadge) screenBadge.classList.toggle('hidden', !!adminBtnHtml);
       if (!rightEl) return;
 
       if (!state.user.isLoggedIn) {
         rightEl.innerHTML = `
-          <div class="flex flex-col items-end gap-1">
-            <button id="header-login-btn" type="button" class="px-3 py-1.5 rounded-xl bg-skyacc-500 hover:bg-skyacc-400 text-white text-xs font-bold transition">
-              로그인
-            </button>
-            ${adminBtnHtml ? `<div class="flex items-center gap-1">${adminBtnHtml}</div>` : ''}
-          </div>
+          ${adminBtnHtml}
+          <button id="header-login-btn" type="button" class="px-3 py-1.5 rounded-xl bg-skyacc-500 hover:bg-skyacc-400 text-white text-xs font-bold transition">
+            로그인
+          </button>
         `;
         rightEl.querySelector('#header-login-btn').addEventListener('click', () => openAuthModal('login'));
         return;
       }
 
       rightEl.innerHTML = `
-        <div class="flex flex-col items-end gap-1">
-          <button id="header-profile-btn" type="button" class="px-2.5 py-1 rounded-xl bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold flex items-center gap-1.5 border border-white/10">
-            <span class="max-w-[90px] truncate">${escapeHTML(state.user.nickname)}</span>
-          </button>
-          ${adminBtnHtml ? `<div class="flex items-center gap-1">${adminBtnHtml}</div>` : ''}
-        </div>
+        ${adminBtnHtml}
+        <button id="header-profile-btn" type="button" class="px-2.5 py-1 rounded-xl bg-navy-800 hover:bg-navy-700 text-white text-xs font-semibold flex items-center gap-1.5 border border-white/10">
+          <span class="max-w-[90px] truncate">${escapeHTML(state.user.nickname)}</span>
+        </button>
       `;
 
       rightEl.querySelector('#header-profile-btn').addEventListener('click', () => {
