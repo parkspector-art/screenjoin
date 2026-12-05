@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-o';
+    const APP_VERSION = '2026.12.05-p';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1640,6 +1640,77 @@
           return { updated: '', sidos: [], stores: [] };
         });
       return storeDbPromise;
+    }
+
+    // ===== 최근 방 만들기에 선택한 매장 (서로 다른 5곳, 이 기기에 저장) =====
+    const RECENT_VENUES_KEY = 'screenjoin_recent_venues_v1';
+    function readRecentVenues() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(RECENT_VENUES_KEY) || '[]');
+        return Array.isArray(arr) ? arr.filter(v => v && v.name) : [];
+      } catch (e) { return []; }
+    }
+    function addRecentVenue(v) {
+      if (!v || !v.name) return;
+      const key = (x) => (x.id || '') + '|' + String(x.name).replace(/\s+/g, '');
+      const list = readRecentVenues().filter(x => key(x) !== key(v) && !(v.id && x.id === v.id) && x.name !== v.name);
+      list.unshift({ id: v.id || null, name: v.name, address: v.address || '', phone: v.phone || '', region: v.region || '', brand: v.brand || '', at: Date.now() });
+      try { localStorage.setItem(RECENT_VENUES_KEY, JSON.stringify(list.slice(0, 5))); } catch (e) {}
+    }
+    function getRecentVenues() {
+      let list = readRecentVenues();
+      if (list.length < 5) {
+        // 저장된 게 부족하면 내가 만든 방 기록에서 채움
+        const seen = new Set(list.map(v => v.name));
+        const mine = (state.rooms || [])
+          .filter(r => r.hostId && r.hostId === state.user.id && r.venueName && r.venueName !== '매장 미정')
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        for (const r of mine) {
+          if (list.length >= 5) break;
+          if (seen.has(r.venueName)) continue;
+          seen.add(r.venueName);
+          const st = storeDb && r.venueId ? storeDb.stores.find(x => x.id === r.venueId) : null;
+          list.push({ id: r.venueId || null, name: r.venueName, address: st ? st.address : '', phone: st ? st.phone : '', region: r.region || '', brand: r.brand || '' });
+        }
+      }
+      return list.slice(0, 5);
+    }
+    function openRecentVenuesModal(onPick) {
+      const list = getRecentVenues();
+      openModal(`
+        <div class="p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-[10px] font-extrabold text-skyacc-500 tracking-wider">최근 방 만들기</span>
+              <h3 class="text-base font-extrabold text-navy-900">최근 선택한 매장</h3>
+            </div>
+            <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+          </div>
+          ${list.length ? `
+            <div class="space-y-1.5">
+              ${list.map((v, i) => `
+                <button type="button" data-recent-idx="${i}"
+                  class="w-full text-left p-3 rounded-2xl border border-navy-100 hover:border-skyacc-500 hover:bg-skyacc-100/30 transition flex items-start justify-between gap-2 bg-white">
+                  <div class="min-w-0">
+                    <div class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(v.name)}</div>
+                    ${v.address ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(v.address)}</div>` : (v.region ? `<div class="text-[11px] text-slate-500 mt-0.5">${escapeHTML(v.region)}</div>` : '')}
+                    ${v.phone ? `<div class="text-[11px] font-bold text-navy-800 mt-0.5">☎ ${escapeHTML(v.phone)}</div>` : ''}
+                  </div>
+                  <span class="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[10px] font-bold shrink-0 mt-1">선택</span>
+                </button>`).join('')}
+            </div>
+          ` : `
+            <div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100 leading-relaxed">
+              아직 방을 만든 매장이 없어요.<br/>방을 만들면 여기에 최근 매장 5곳이 나와요.
+            </div>`}
+        </div>`, (panel) => {
+        panel.querySelectorAll('[data-recent-idx]').forEach(btn => btn.addEventListener('click', () => {
+          const v = list[Number(btn.getAttribute('data-recent-idx'))];
+          if (!v) return;
+          closeModal();
+          if (typeof onPick === 'function') onPick(v);
+        }));
+      });
     }
 
     function openStorePickerModal(onPickStore) {
@@ -3625,7 +3696,10 @@
 
             <div class="bg-navy-50/70 rounded-2xl p-3 border border-navy-100 space-y-2">
               <div class="flex items-center justify-between">
-                <label class="text-xs font-bold text-navy-900">스크린골프 매장 선택</label>
+                <div class="flex items-center gap-2">
+                  <label class="text-xs font-bold text-navy-900">스크린골프 매장 선택</label>
+                  <button id="draft-recent-store-btn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50 transition">최근 선택</button>
+                </div>
                 ${d.venueId && String(d.venueId).startsWith('kr-') ? `<button id="draft-clear-store-btn" type="button" class="text-[11px] font-bold text-slate-400 hover:text-rose-500">선택 해제</button>` : ''}
               </div>
               ${d.venueId && String(d.venueId).startsWith('kr-') ? `
@@ -3874,6 +3948,24 @@
             const q = e.target.value.trim() || ((state.createDraft.region || '') + ' 스크린골프');
             naverLink.href = 'https://map.naver.com/p/search/' + encodeURIComponent(q);
           }
+        });
+      }
+
+      const recentStoreBtn = container.querySelector('#draft-recent-store-btn');
+      if (recentStoreBtn) {
+        recentStoreBtn.addEventListener('click', () => {
+          const show = () => openRecentVenuesModal((v) => {
+            state.createDraft.venueName = v.name;
+            state.createDraft.venueId = v.id || null;
+            state.createDraft.venueAddress = v.address || '';
+            state.createDraft.venuePhone = v.phone || '';
+            if (v.region) state.createDraft.region = v.region;
+            if (v.brand && BRANDS.includes(v.brand)) state.createDraft.brand = v.brand;
+            saveState();
+            renderCreateView(container);
+            showToast(`'${v.name}' 매장이 선택되었습니다.`, 'success');
+          });
+          if (storeDb) show(); else loadStoreDb().then(show);
         });
       }
 
@@ -4146,6 +4238,16 @@
         }
 
         state.rooms.unshift(newRoom);
+        if (newRoom.venueName && newRoom.venueName !== '매장 미정') {
+          addRecentVenue({
+            id: newRoom.venueId,
+            name: newRoom.venueName,
+            address: state.createDraft.venueAddress || '',
+            phone: state.createDraft.venuePhone || '',
+            region: newRoom.region,
+            brand: newRoom.brand
+          });
+        }
 
         const nowTime = new Date().toTimeString().slice(0, 5);
         state.chats[newRoomId] = [
