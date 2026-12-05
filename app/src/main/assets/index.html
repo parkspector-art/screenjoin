@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-k';
+    const APP_VERSION = '2026.12.05-l';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1669,28 +1669,12 @@
         const guCounts = selSgg === 'ALL' ? new Map() : countBy(inSgg, 'gu');
         const gus = [...guCounts.keys()].sort((a, b) => a.localeCompare(b, 'ko'));
         const inGu = selGu === 'ALL' ? inSgg : inSgg.filter(s => s.gu === selGu);
-        const q = keyword.toLowerCase().replace(/\s+/g, '');
-        const list = q ? inGu.filter(s => s.searchText.includes(q)) : inGu;
+        const words = keyword.toLowerCase().split(/\s+/).filter(Boolean);
+        const list = words.length ? inGu.filter(s => words.every(w => s.searchText.includes(w))) : inGu;
         const shown = list.slice(0, LIST_LIMIT);
         const crumbs = [selSido === 'ALL' ? '전국' : selSido, selSgg !== 'ALL' ? selSgg : '', selGu !== 'ALL' ? selGu : ''].filter(Boolean).join(' › ');
 
-        openModal(`
-          <div class="p-5 space-y-3">
-            <div class="flex items-center justify-between">
-              <div>
-                <span class="text-[10px] font-extrabold text-skyacc-500 tracking-wider">전국 ${all.length.toLocaleString()}곳</span>
-                <h3 class="text-base font-extrabold text-navy-900">스크린골프 매장 검색</h3>
-              </div>
-              <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
-            </div>
-
-            <div class="relative">
-              <input id="store-picker-search" type="text" value="${escapeHTML(keyword)}"
-                placeholder="매장명 · 주소 · 전화번호로 검색"
-                class="w-full rounded-xl border border-navy-200 bg-navy-50/40 pl-3.5 pr-9 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500 focus:bg-white" />
-              <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">${svgIcon('search', 'w-4 h-4')}</span>
-            </div>
-
+        const html = `
             <div>
               <div class="text-[11px] font-extrabold text-navy-900 mb-1 px-0.5">① 시·도</div>
               <div class="grid grid-cols-4 gap-1.5">
@@ -1745,13 +1729,47 @@
                   조건에 맞는 매장이 없습니다.
                 </div>`}
             </div>
-          </div>
-        `, (panel) => {
-          const inp = panel.querySelector('#store-picker-search');
-          if (inp) {
-            if (keyword) setTimeout(() => { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }, 30);
-            inp.addEventListener('input', (e) => { keyword = e.target.value; render(); });
-          }
+`;
+        const panel = document.getElementById('modal-panel');
+        let bodyEl = panel && panel.querySelector('#store-picker-body');
+        if (!bodyEl) {
+          openModal(`
+            <div class="p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <span class="text-[10px] font-extrabold text-skyacc-500 tracking-wider">전국 ${all.length.toLocaleString()}곳</span>
+                  <h3 class="text-base font-extrabold text-navy-900">스크린골프 매장 검색</h3>
+                </div>
+                <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+              </div>
+              <div class="relative">
+                <input id="store-picker-search" type="search" value="${escapeHTML(keyword)}"
+                  placeholder="매장명 · 주소 · 전화번호로 검색" autocomplete="off" enterkeyhint="search"
+                  class="w-full rounded-xl border border-navy-200 bg-navy-50/40 pl-3.5 pr-9 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500 focus:bg-white" />
+                <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">${svgIcon('search', 'w-4 h-4')}</span>
+              </div>
+              <div id="store-picker-body" class="space-y-3"></div>
+            </div>`, (p) => {
+            // 입력칸은 한 번만 만들고 다시 그리지 않음 (한글 조합·키보드가 끊기지 않게)
+            const inp = p.querySelector('#store-picker-search');
+            let timer = null;
+            const apply = () => {
+              clearTimeout(timer);
+              timer = setTimeout(() => {
+                if (inp.value === keyword) return;
+                keyword = inp.value;
+                render();
+              }, 200);
+            };
+            inp.addEventListener('input', apply);
+            inp.addEventListener('compositionend', apply);
+            inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+          });
+          bodyEl = document.getElementById('modal-panel').querySelector('#store-picker-body');
+        }
+        bodyEl.innerHTML = html;
+        {
+          const panel = bodyEl;
           panel.querySelectorAll('[data-store-sido]').forEach(b => b.addEventListener('click', () => {
             selSido = b.getAttribute('data-store-sido'); selSgg = 'ALL'; selGu = 'ALL'; render();
           }));
@@ -1767,7 +1785,7 @@
             closeModal();
             if (typeof onPickStore === 'function') onPickStore(chosen);
           }));
-        });
+        }
       };
 
       render();
@@ -3495,7 +3513,7 @@
                 ${d.venueId && String(d.venueId).startsWith('kr-') ? `<button id="draft-clear-store-btn" type="button" class="text-[11px] font-bold text-slate-400 hover:text-rose-500">선택 해제</button>` : ''}
               </div>
               ${d.venueId && String(d.venueId).startsWith('kr-') ? `
-                <div class="rounded-xl bg-white border border-skyacc-400 p-3">
+                <div id="draft-picked-store-card" class="rounded-xl bg-white border border-skyacc-400 p-3">
                   <div class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(d.venueName || '')}</div>
                   ${d.venueAddress ? `<div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(d.venueAddress)}</div>` : ''}
                   ${d.venuePhone ? `<div class="text-[11px] font-bold text-navy-800 mt-0.5">☎ ${escapeHTML(d.venuePhone)}</div>` : ''}
@@ -3727,10 +3745,13 @@
           state.createDraft.venuePhone = '';
           saveState();
           if (wasPicked) {
-            renderCreateView(container);
-            const again = container.querySelector('#draft-screen-golf-search');
-            if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
-            return;
+            // 다시 그리지 않고 선택 카드만 숨김 (한글 입력이 끊기지 않게)
+            const card = container.querySelector('#draft-picked-store-card');
+            if (card) card.remove();
+            const clearBtn = container.querySelector('#draft-clear-store-btn');
+            if (clearBtn) clearBtn.remove();
+            const pickLabel = container.querySelector('#draft-open-store-picker-btn span');
+            if (pickLabel) pickLabel.textContent = '전국 스크린골프 매장 검색';
           }
           const naverLink = container.querySelector('#draft-naver-map-link');
           if (naverLink) {
