@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-zc';
+    const APP_VERSION = '2026.12.05-zd';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -993,6 +993,7 @@
         crown: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="${className}" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 18l2-11 5 4 2-6 2 6 5-4 2 11H3z"/><path stroke-linecap="round" d="M3 20h18"/></svg>`,
         check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="${className}" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`,
         send: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="${className}" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M22 2L11 13"/><path stroke-linecap="round" stroke-linejoin="round" d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>`,
+        shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="${className}" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4"/></svg>`,
         trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="${className}" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>`,
         edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="${className}" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`,
         sliders: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="${className}" aria-hidden="true"><path stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/></svg>`,
@@ -1566,6 +1567,9 @@
         { id: 'myjoins', label: '내 조인/채팅', icon: 'chat', badge: myJoinedCount },
         { id: 'profile', label: '마이페이지', icon: 'user' }
       ];
+      if (isAdminSession()) tabs.push({ id: 'admin', label: '관리자', icon: 'shield' });
+      nav.classList.toggle('grid-cols-5', tabs.length === 5);
+      nav.classList.toggle('grid-cols-6', tabs.length === 6);
 
       nav.innerHTML = tabs.map(t => {
         const active = state.activeTab === t.id;
@@ -1583,7 +1587,7 @@
               ${svgIcon(t.icon, `w-5 h-5 ${active ? 'text-navy-900' : 'text-slate-400'}`)}
               ${t.badge > 0 ? `<span class="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-skyacc-500 text-white text-[10px] font-bold flex items-center justify-center">${t.badge}</span>` : ''}
             </div>
-            <span class="text-[10px] mt-1 leading-none tracking-tight">${t.label}</span>
+            <span class="${tabs.length > 5 ? 'text-[9px] tracking-tighter' : 'text-[10px] tracking-tight'} mt-1 leading-none whitespace-nowrap">${t.label}</span>
           </button>
         `;
       }).join('');
@@ -1643,11 +1647,12 @@
         if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
         const sel = window.getSelection && window.getSelection();
         if (sel && String(sel).length > 0) return;
-        const idx = SWIPE_TAB_ORDER.indexOf(state.activeTab);
+        const order = isAdminSession() ? SWIPE_TAB_ORDER.concat('admin') : SWIPE_TAB_ORDER;
+        const idx = order.indexOf(state.activeTab);
         const cur = idx < 0 ? 0 : idx;
         const next = dx < 0 ? cur + 1 : cur - 1;
-        if (next < 0 || next >= SWIPE_TAB_ORDER.length) return;
-        switchTab(SWIPE_TAB_ORDER[next]);
+        if (next < 0 || next >= order.length) return;
+        switchTab(order[next]);
         mainEl.classList.remove('swipe-in-left', 'swipe-in-right');
         void mainEl.offsetWidth;
         mainEl.classList.add(dx < 0 ? 'swipe-in-left' : 'swipe-in-right');
@@ -5945,6 +5950,14 @@
         case 'profile':
           renderProfileView(mainEl);
           break;
+        case 'admin':
+          if (isAdminSession()) {
+            renderAdminView(mainEl);
+            break;
+          }
+          state.activeTab = 'feed';
+          renderFeedView(mainEl);
+          break;
         case 'feed':
         default:
           renderFeedView(mainEl);
@@ -5982,6 +5995,12 @@
     var adminModalOpen = false;
     var adminSearch = '';
     var adminUnsub = null;
+    var adminSubTab = 'members';      // 관리자 탭 안: 'members' 회원관리 / 'joins' 조인 관리
+    var adminJoinPeriod = 'open';     // 조인 관리: 'open' 모집중 / 'ended' 종료
+    var adminJoinSearch = '';
+    var adminRooms = [];
+    var adminRoomsStatus = 'loading';
+    var adminRoomsUnsub = null;
 
     function memberRecordFromUser(u) {
       return {
@@ -6108,6 +6127,12 @@
         try { adminUnsub(); } catch (e) { /* 무시 */ }
       }
       adminUnsub = null;
+      if (adminRoomsUnsub) {
+        try { adminRoomsUnsub(); } catch (e) { /* 무시 */ }
+      }
+      adminRoomsUnsub = null;
+      adminRooms = [];
+      adminRoomsStatus = 'loading';
       adminRows = [];
       adminStatus = 'loading';
     }
@@ -7152,11 +7177,251 @@
       }).join('');
     }
 
+    // ===== 관리자 탭 (하단 메뉴 '관리자') =====
+    function startAdminRoomsSubscription() {
+      if (adminRoomsUnsub || !cloudDb || !isAppAdmin) return;
+      adminRoomsStatus = 'loading';
+      try {
+        adminRoomsUnsub = cloudDb.collection('rooms').onSnapshot((snap) => {
+          adminRooms = snap.docs.map(d => normalizeRoom(d.data(), d.id)).filter(Boolean);
+          adminRoomsStatus = 'ready';
+          refreshAdminJoins();
+        }, (err) => {
+          console.warn('[스크린조인] 전체 조인 불러오기 실패', err);
+          adminRoomsUnsub = null;
+          adminRoomsStatus = 'error';
+          refreshAdminJoins();
+        });
+      } catch (e) {
+        adminRoomsStatus = 'error';
+      }
+    }
+
+    function adminJoinGroups() {
+      const open = [];
+      const ended = [];
+      adminRooms.forEach((r) => {
+        if (getRoomStatus(r).isPast) ended.push(r);
+        else open.push(r);
+      });
+      open.sort((a, b) => String(a.teeISO).localeCompare(String(b.teeISO)));
+      ended.sort((a, b) => String(b.teeISO).localeCompare(String(a.teeISO)));
+      return { open, ended };
+    }
+
+    function adminJoinListHtml() {
+      if (!cloudDb) {
+        return `<div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">서버에 연결된 뒤 볼 수 있습니다.</div>`;
+      }
+      if (adminRoomsStatus === 'error') {
+        return `<div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">조인 목록을 불러오지 못했습니다.</div>`;
+      }
+      if (adminRoomsStatus === 'loading') {
+        return `<div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">조인 목록을 불러오는 중입니다.</div>`;
+      }
+      const groups = adminJoinGroups();
+      const all = adminJoinPeriod === 'ended' ? groups.ended : groups.open;
+      const q = adminJoinSearch.trim().toLowerCase();
+      const rows = all.filter(r => !q || [r.title, r.venueName, r.hostName, r.region].some(v => String(v || '').toLowerCase().includes(q)));
+      if (!rows.length) {
+        return `<div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">${all.length ? '검색 결과가 없습니다.' : (adminJoinPeriod === 'ended' ? '종료된 조인이 없습니다.' : '모집 중인 조인이 없습니다.')}</div>`;
+      }
+      return rows.map((r) => {
+        const st = getRoomStatus(r);
+        const badge = st.isPast
+          ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500">종료</span>'
+          : st.isFull
+            ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-700">마감</span>'
+            : '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-700">모집중</span>';
+        return `
+          <div class="flex items-center justify-between gap-2 p-3 rounded-2xl border border-navy-100 bg-white">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                ${badge}
+                <span class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(r.title || '(제목 없음)')}</span>
+              </div>
+              <div class="text-[11px] text-slate-600 truncate mt-0.5">${escapeHTML(formatTeeDisplay(r.teeISO))} · ${escapeHTML(r.venueName || r.region || '-')}</div>
+              <div class="text-[11px] text-slate-400 truncate">방장 ${escapeHTML(r.hostName || '-')} · ${Number(r.currentPlayers || 1)}/${Number(r.totalSpots || 4)}명</div>
+            </div>
+            <button type="button" data-admin-room-del="${escapeHTML(r.id)}" class="shrink-0 px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-bold border border-red-200 transition">조인 삭제</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function refreshAdminJoins() {
+      if (state.activeTab !== 'admin' || adminSubTab !== 'joins') return;
+      const list = document.getElementById('admin-join-list');
+      if (list) list.innerHTML = adminJoinListHtml();
+      const groups = adminJoinGroups();
+      const oc = document.getElementById('admin-join-open-count');
+      const ec = document.getElementById('admin-join-ended-count');
+      if (oc) oc.textContent = adminRoomsStatus === 'ready' ? String(groups.open.length) : '';
+      if (ec) ec.textContent = adminRoomsStatus === 'ready' ? String(groups.ended.length) : '';
+    }
+
+    function renderAdminView(container) {
+      if (adminSubTab === 'joins') startAdminRoomsSubscription();
+      const subBtn = (id, label) => `
+        <button type="button" data-admin-sub="${id}" class="flex-1 py-2.5 rounded-xl text-xs font-extrabold transition ${adminSubTab === id ? 'bg-navy-900 text-white shadow' : 'text-navy-900 hover:bg-navy-100'}">${label}</button>`;
+      const periodBtn = (id, label, countId) => `
+        <button type="button" data-admin-period="${id}" class="flex-1 py-2 rounded-xl text-xs font-bold border transition ${adminJoinPeriod === id ? 'bg-skyacc-500 border-skyacc-500 text-white' : 'bg-white border-navy-100 text-navy-900 hover:bg-navy-50'}">${label} <span id="${countId}" class="tabular-nums"></span></button>`;
+      const membersHtml = `
+        <div class="flex items-center justify-between">
+          <div id="admin-member-count" class="text-xs font-bold text-navy-900">${adminStatus === 'ready' ? `전체 회원 ${adminRows.length}명` : ''}</div>
+        </div>
+        <input id="admin-member-search" type="text" placeholder="닉네임 또는 이메일 검색" class="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+        <div id="admin-member-list" class="space-y-1.5">${adminListHtml()}</div>`;
+      const joinsHtml = `
+        <div class="flex gap-2">
+          ${periodBtn('open', '모집중 조인', 'admin-join-open-count')}
+          ${periodBtn('ended', '종료 조인', 'admin-join-ended-count')}
+        </div>
+        <input id="admin-join-search" type="text" placeholder="방 제목, 매장, 방장 검색" class="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+        <div id="admin-join-list" class="space-y-1.5"></div>`;
+      container.innerHTML = `
+        <div class="space-y-3.5 pb-4">
+          <div>
+            <span class="text-[10px] font-extrabold text-skyacc-500 uppercase tracking-wider">ADMIN ONLY</span>
+            <h2 class="text-lg font-extrabold text-navy-950">관리자 메뉴</h2>
+          </div>
+          <div class="flex gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
+            ${subBtn('members', '회원관리')}
+            ${subBtn('joins', '조인 관리')}
+          </div>
+          ${adminSubTab === 'joins' ? joinsHtml : membersHtml}
+        </div>
+      `;
+      container.querySelectorAll('[data-admin-sub]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          adminSubTab = btn.getAttribute('data-admin-sub');
+          renderAdminView(container);
+        });
+      });
+      container.querySelectorAll('[data-admin-period]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          adminJoinPeriod = btn.getAttribute('data-admin-period');
+          renderAdminView(container);
+        });
+      });
+      const mInp = container.querySelector('#admin-member-search');
+      if (mInp) {
+        mInp.value = adminSearch;
+        mInp.addEventListener('input', (e) => { adminSearch = e.target.value; refreshAdminModal(); });
+      }
+      const jInp = container.querySelector('#admin-join-search');
+      if (jInp) {
+        jInp.value = adminJoinSearch;
+        jInp.addEventListener('input', (e) => { adminJoinSearch = e.target.value; refreshAdminJoins(); });
+      }
+      const mList = container.querySelector('#admin-member-list');
+      if (mList) {
+        mList.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-admin-del]');
+          if (!btn) return;
+          const row = adminRows.find(r => r.key === btn.getAttribute('data-admin-del'));
+          if (row) openAdminDeleteConfirm(row);
+        });
+      }
+      const jList = container.querySelector('#admin-join-list');
+      if (jList) {
+        jList.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-admin-room-del]');
+          if (!btn) return;
+          const room = adminRooms.find(r => r.id === btn.getAttribute('data-admin-room-del'));
+          if (room) openAdminRoomDeleteConfirm(room);
+        });
+      }
+      refreshAdminJoins();
+    }
+
+    function openAdminRoomDeleteConfirm(room) {
+      if (!isAdminSession() || !cloudDb || !room) return;
+      const st = getRoomStatus(room);
+      const others = (room.participants || []).filter(p => p && !p.isHost).length;
+      openModal(`
+        <div class="p-5 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-red-600">조인 삭제</h3>
+            <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+          </div>
+          <div class="rounded-2xl border border-red-200 bg-red-50 p-3.5 space-y-1">
+            <div class="text-sm font-extrabold text-navy-950">${escapeHTML(room.title || '(제목 없음)')}</div>
+            <div class="text-[11px] text-slate-600">${escapeHTML(formatTeeDisplay(room.teeISO))} · ${escapeHTML(room.venueName || room.region || '-')}</div>
+            <div class="text-[11px] text-slate-500">방장 ${escapeHTML(room.hostName || '-')} · ${Number(room.currentPlayers || 1)}/${Number(room.totalSpots || 4)}명 · ${st.isPast ? '종료' : '모집중'}</div>
+          </div>
+          <div class="text-xs text-slate-700 leading-relaxed space-y-1">
+            <p>이 조인을 삭제하면 방과 채팅 내용이 모두 지워집니다.</p>
+            ${others > 0 ? `<p>· 참여한 회원 ${others}명의 목록에서도 사라집니다.</p>` : ''}
+            <p class="font-bold text-red-600">삭제한 뒤에는 되돌릴 수 없습니다. 정말 삭제할까요?</p>
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button type="button" id="admin-room-del-cancel" class="py-2.5 rounded-xl bg-navy-50 hover:bg-navy-100 text-navy-900 text-xs font-bold border border-navy-100">취소</button>
+            <button type="button" id="admin-room-del-ok" class="py-2.5 rounded-xl bg-red-600 text-white text-xs font-bold disabled:opacity-40">삭제하기</button>
+          </div>
+        </div>
+      `, (panel) => {
+        const ok = panel.querySelector('#admin-room-del-ok');
+        const cancel = panel.querySelector('#admin-room-del-cancel');
+        cancel.addEventListener('click', closeModal);
+        ok.addEventListener('click', async () => {
+          ok.disabled = true;
+          cancel.disabled = true;
+          ok.textContent = '삭제 중…';
+          try {
+            await adminDeleteRoomDoc(room.id);
+            closeModal();
+            renderAll();
+            showToast('조인을 삭제했습니다.', 'success');
+          } catch (err) {
+            console.warn('[스크린조인] 조인 삭제 실패', err);
+            const code = String((err && err.code) || '');
+            showToast(code.includes('permission-denied')
+              ? '삭제 권한이 없습니다. 서버 보안 규칙이 최신인지 확인해 주세요.'
+              : '조인을 삭제하지 못했습니다. 다시 시도해 주세요.', 'error');
+            ok.disabled = false;
+            cancel.disabled = false;
+            ok.textContent = '삭제하기';
+          }
+        });
+      });
+    }
+
+    // 관리자: 방과 채팅 메시지를 서버에서 삭제하고 이 기기 목록에서도 뺌
+    async function adminDeleteRoomDoc(roomId) {
+      const db = cloudDb;
+      if (!db || !roomId) throw new Error('no-db');
+      try {
+        const msgs = await withTimeout(db.collection('rooms/' + roomId + '/messages').get(), 15000);
+        for (let i = 0; i < msgs.docs.length; i += 400) {
+          const batch = db.batch();
+          msgs.docs.slice(i, i + 400).forEach(d => batch.delete(d.ref));
+          await batch.commit();
+        }
+      } catch (e) {
+        // 채팅 삭제가 안 돼도 방은 지움 (보안 규칙이 예전 버전일 때)
+        console.warn('[스크린조인] 채팅 삭제 실패', e);
+      }
+      await withTimeout(db.doc('rooms/' + roomId).delete(), 10000);
+      pendingRoomIds.delete(roomId);
+      delete lastSyncedRooms[roomId];
+      state.rooms = (state.rooms || []).filter(r => r && r.id !== roomId);
+      if (state.chats) delete state.chats[roomId];
+      adminRooms = adminRooms.filter(r => r.id !== roomId);
+      saveState();
+    }
+
     // ===== 관리자: 회원 삭제 =====
     // 앱에서는 로그인 계정(Firebase 인증) 자체는 지울 수 없으므로
     //  1) blockedUsers/{uid} 에 '이용 중지' 표시 → 같은 이메일로 로그인해도 바로 로그아웃
     //  2) 회원 정보(users)·닉네임·아이디·휴대폰 등록 삭제
     //  3) 그 회원이 만든 예정된 조인방 삭제, 참여 중인 예정된 방에서 빼기
+    function backToAdmin() {
+      closeModal();
+      if (state.activeTab === 'admin') renderAll();
+      else openAdminModal({ keepSearch: true });
+    }
+
     function openAdminDeleteConfirm(row) {
       if (!isAdminSession() || !cloudDb || !row || !row.key) return;
       if (row.key === claudeUid) {
@@ -7199,7 +7464,7 @@
         const cancel = panel.querySelector('#admin-del-cancel');
         const matches = () => inp && inp.value.trim() === needText;
         if (inp) inp.addEventListener('input', () => { ok.disabled = !matches(); });
-        if (cancel) cancel.addEventListener('click', () => openAdminModal({ keepSearch: true }));
+        if (cancel) cancel.addEventListener('click', backToAdmin);
         if (ok) {
           ok.addEventListener('click', async () => {
             if (!matches() || ok.disabled) return;
@@ -7209,7 +7474,7 @@
             const res = await adminDeleteMember(row);
             if (res.ok) {
               showToast(`${nick || '회원'} 님을 삭제했습니다.`, 'success');
-              openAdminModal({ keepSearch: true });
+              backToAdmin();
             } else {
               showToast(res.message, 'error');
               ok.textContent = '삭제하기';
@@ -7243,10 +7508,7 @@
         for (const d of owned.docs) {
           const room = normalizeRoom(JSON.parse(JSON.stringify(d.data() || {})), d.id);
           if (room && getRoomStatus(room).isPast) continue;
-          await db.doc('rooms/' + d.id).delete();
-          const idx = (state.rooms || []).findIndex(r => r && r.id === d.id);
-          if (idx >= 0) state.rooms.splice(idx, 1);
-          delete lastSyncedRooms[d.id];
+          await adminDeleteRoomDoc(d.id);
         }
 
         // 3) 참여 중인 예정된 방에서 빼기
@@ -7311,7 +7573,8 @@
     var BLOCKED_MESSAGE = '관리자에 의해 삭제된 계정입니다. 이 이메일로는 로그인할 수 없습니다.';
 
     function refreshAdminModal() {
-      if (!adminModalOpen) return;
+      if (!adminModalOpen && state.activeTab !== 'admin') return;
+      if (state.activeTab === 'admin' && adminSubTab === 'joins') refreshAdminJoins();
       const list = document.getElementById('admin-member-list');
       if (!list) return;
       list.innerHTML = adminListHtml();
@@ -7451,7 +7714,7 @@
       const headerRight = document.getElementById('header-right-status');
       if (headerRight) {
         headerRight.addEventListener('click', (e) => {
-          if (e.target.closest('#header-admin-btn')) openAdminModal();
+          if (e.target.closest('#header-admin-btn')) switchTab('admin');
         });
       }
       initCloud();

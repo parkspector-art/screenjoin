@@ -86,7 +86,9 @@ service cloud.firestore {
           return request.auth.uid in
             get(/databases/$(database)/documents/rooms/$(roomId)).data.participantUids;
         }
-        allow read: if signedIn() && inRoom();
+        allow read: if signedIn() && (inRoom() || isAdmin());
+        // 관리자가 조인을 삭제할 때 채팅도 함께 삭제
+        allow delete: if isAdmin();
         allow create: if isVerified() && !isBlocked()
           && request.resource.data.uid == request.auth.uid
           && (inRoom() || request.resource.data.senderId == 'system');
