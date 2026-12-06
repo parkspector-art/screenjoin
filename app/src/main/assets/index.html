@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-zb';
+    const APP_VERSION = '2026.12.06-zc';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -5717,9 +5717,9 @@
                     <select
                       id="profile-region-select"
                       ${regions.length >= 3 ? 'disabled' : ''}
-                      class="w-full rounded-2xl border border-[#DCE6F7] bg-[#F8FAFC] px-4 py-3.5 text-base font-bold text-[#11264D] focus:outline-none focus:border-[#5E8BE6] disabled:opacity-60 disabled:cursor-not-allowed transition"
+                      class="w-full rounded-2xl border border-[#DCE6F7] bg-[#F8FAFC] px-2.5 py-2 text-[10px] font-bold text-[#11264D] focus:outline-none focus:border-[#5E8BE6] disabled:opacity-60 disabled:cursor-not-allowed transition"
                     >
-                      <option value="">${regions.length >= 3 ? '최대 3곳까지 선택 완료 (칩을 눌러 삭제 후 추가)' : '+ 활동지역 추가 선택'}</option>
+                      <option value="">${regions.length >= 3 ? '3곳 선택 완료 · 칩의 ×로 삭제 후 추가' : '+ 활동지역 추가 선택'}</option>
                       ${REGION_GROUPS.map(g => `
                         <optgroup label="${escapeHTML(g.group)}">
                           ${g.items.map(reg => `<option value="${escapeHTML(reg)}" ${regions.includes(reg) ? 'disabled' : ''}>${escapeHTML(reg)}${regions.includes(reg) ? ' (선택됨)' : ''}</option>`).join('')}
@@ -5727,10 +5727,10 @@
                       `).join('')}
                     </select>
 
-                    <div id="profile-region-chips" class="flex flex-wrap gap-2 pt-0.5">
+                    <div id="profile-region-chips" class="flex flex-wrap gap-1 pt-0.5">
                       ${regions.map(reg => `
-                        <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#11264D] text-white text-sm font-bold shadow-2xs">
-                          ${svgIcon('mapPin', 'w-3.5 h-3.5 text-[#7BA3F0] shrink-0')}
+                        <span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#11264D] text-white text-[10px] leading-4 font-bold shadow-2xs">
+                          ${svgIcon('mapPin', 'w-2.5 h-2.5 text-[#7BA3F0] shrink-0')}
                           <span>${escapeHTML(reg)}</span>
                           <button
                             type="button"
