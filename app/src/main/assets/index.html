@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-o';
+    const APP_VERSION = '2026.12.06-p';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1957,7 +1957,7 @@
     }
     function courseItemHtml(name, sub, selected) {
       return `
-        <button type="button" data-pick-course="${escapeHTML(name)}" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs flex items-center justify-between transition ${
+        <button type="button" data-pick-course="${escapeHTML(name)}" class="w-full text-left px-2 py-1 rounded-lg text-[11px] leading-5 flex items-center justify-between transition ${
           selected ? 'bg-navy-900 text-white font-bold' : 'bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50'
         }">
           <span class="truncate">${escapeHTML(name)} <span class="text-[10px] opacity-75">${escapeHTML(sub)}</span></span>
@@ -2006,46 +2006,44 @@
       const d = state.createDraft;
       const selSido = d.courseSido && (d.courseSido === 'POP' || db.sidos.includes(d.courseSido)) ? d.courseSido : 'POP';
       const selSgg = d.courseSgg || 'ALL';
-      const sidoCls = (active) => `w-full text-center leading-tight px-0.5 py-1 rounded-xl text-xs font-extrabold tracking-tight transition ${
+      const sidoCls = (active) => `w-full text-center whitespace-nowrap overflow-hidden px-0 py-1 rounded-lg text-[11px] leading-none font-extrabold tracking-tighter transition ${
         active ? 'bg-skyacc-500 text-white shadow-sm' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
-      const chipCls = (active) => `w-full text-center truncate px-1 py-1.5 rounded-lg text-[11px] font-bold transition ${
+      const chipCls = (active) => `w-full text-center truncate px-0.5 py-1 rounded-lg text-[11px] leading-4 font-bold tracking-tight transition ${
         active ? 'bg-skyacc-500 text-white' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
-      const cnt = (n, active) => n ? ` <span class="${active ? 'text-white/80' : 'text-skyacc-500'} font-extrabold">${n}</span>` : '';
+      const cnt = (n, active) => n ? ` <span class="${active ? 'text-white/80' : 'text-skyacc-500'} text-[9px] font-extrabold">${n}</span>` : '';
+      const sidoCnt = (n, active) => `<span class="block mt-0.5 text-[9px] font-bold ${active ? 'text-white/80' : 'text-skyacc-500'}">${n}</span>`;
       const sidoCourses = selSido === 'POP' ? [] : db.courses.filter(c => c.sido === selSido);
       const sggs = [...new Set(sidoCourses.map(c => c.sgg).filter(Boolean))];
       const searching = !!String(d.courseSearch || '').trim();
       const prevList = panel.querySelector('#draft-course-list');
       const prevScroll = prevList ? prevList.scrollTop : 0;
       panel.innerHTML = `
-        <div class="space-y-1">
-          <div class="flex items-center gap-2">
-            <label class="text-xs font-bold text-navy-900">골프장 선택</label>
-            <button id="draft-course-onsite" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+        <div class="flex items-center gap-1.5">
+            <label class="shrink-0 text-xs font-bold text-navy-900">골프장</label>
+            <button id="draft-course-onsite" type="button" class="shrink-0 px-2 py-1 rounded-lg text-[11px] leading-4 font-bold transition ${
               d.course === '현장 협의'
                 ? 'bg-navy-900 text-white shadow-2xs'
                 : 'bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50'
             }">
               현장 협의
             </button>
-          </div>
-          <div class="text-[11px] font-bold text-skyacc-500 truncate">선택됨: ${escapeHTML(d.course || '미지정')}</div>
+            <div class="min-w-0 flex-1 text-right text-[11px] font-bold text-skyacc-500 truncate">✓ ${escapeHTML(d.course || '미지정')}</div>
         </div>
-        <input id="draft-course-search" type="text" value="${escapeHTML(d.courseSearch || '')}" placeholder="골프장 이름·지역 검색 (전국)" class="w-full rounded-xl border border-navy-100 bg-white px-2.5 py-1.5 text-xs font-medium text-navy-900" />
-        <div id="draft-course-areas" class="space-y-2 ${searching ? 'hidden' : ''}">
-          <div class="grid grid-cols-5 gap-1.5">
-            <button type="button" data-course-sido="POP" class="${sidoCls(selSido === 'POP')}"><span class="block">인기</span><span class="block text-[10px] font-bold ${selSido === 'POP' ? 'text-white/80' : 'text-skyacc-500'}">${SCREEN_COURSES.length}</span></button>
-            ${db.sidos.map(sd => `<button type="button" data-course-sido="${escapeHTML(sd)}" title="${escapeHTML(sd)}" class="${sidoCls(selSido === sd)}"><span class="block truncate">${escapeHTML(((SIDO_META[sd] || {}).short || sd).replace('전남·광주', '광주전남'))}</span><span class="block text-[10px] font-bold ${selSido === sd ? 'text-white/80' : 'text-skyacc-500'}">${db.courses.filter(c => c.sido === sd).length}</span></button>`).join('')}
+        <input id="draft-course-search" type="text" value="${escapeHTML(d.courseSearch || '')}" placeholder="골프장 이름·지역 검색 (전국)" class="w-full rounded-lg border border-navy-100 bg-white px-2 py-1 text-xs font-medium text-navy-900" />
+        <div id="draft-course-areas" class="space-y-1 ${searching ? 'hidden' : ''}">
+          <div class="grid grid-cols-6 gap-1">
+            <button type="button" data-course-sido="POP" class="${sidoCls(selSido === 'POP')}"><span class="block">인기</span>${sidoCnt(SCREEN_COURSES.length, selSido === 'POP')}</button>
+            ${db.sidos.map(sd => `<button type="button" data-course-sido="${escapeHTML(sd)}" title="${escapeHTML(sd)}" class="${sidoCls(selSido === sd)}">${(() => { const nm = ((SIDO_META[sd] || {}).short || sd).replace('전남·광주', '광주전남'); return `<span class="block ${nm.length > 3 ? 'text-[9.5px]' : ''}">${escapeHTML(nm)}</span>`; })()}${sidoCnt(db.courses.filter(c => c.sido === sd).length, selSido === sd)}</button>`).join('')}
           </div>
           ${selSido !== 'POP' && sggs.length > 1 ? `
-            <div class="bg-white/70 rounded-xl p-2 border border-navy-100">
-              <div class="text-xs font-extrabold text-navy-900 mb-1.5 px-0.5">${escapeHTML(selSido)} 시·군·구</div>
-              <div class="grid grid-cols-4 gap-1.5 max-h-32 overflow-y-auto pr-0.5">
+            <div class="border-t border-navy-100 pt-1">
+              <div class="grid grid-cols-4 gap-1 max-h-[4.75rem] overflow-y-auto pr-0.5">
                 <button type="button" data-course-sgg="ALL" class="${chipCls(selSgg === 'ALL')}">전체${cnt(sidoCourses.length, selSgg === 'ALL')}</button>
                 ${sggs.map(g => `<button type="button" data-course-sgg="${escapeHTML(g)}" class="${chipCls(selSgg === g)}">${escapeHTML(g)}${cnt(sidoCourses.filter(c => c.sgg === g).length, selSgg === g)}</button>`).join('')}
               </div>
             </div>` : ''}
         </div>
-        <div id="draft-course-list" class="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+        <div id="draft-course-list" class="max-h-40 overflow-y-auto space-y-0.5 pr-0.5">
           ${!courseDb && selSido !== 'POP' ? `<div class="py-4 text-center text-xs text-slate-400">골프장 목록을 불러오는 중...</div>` : courseListHtml(db, { ...d, courseSido: selSido, courseSgg: selSgg })}
         </div>`;
       const listEl = panel.querySelector('#draft-course-list');
@@ -4532,7 +4530,7 @@
               </button>
             </div>
 
-            <div id="draft-course-panel" class="bg-navy-50/70 rounded-2xl p-3 border border-navy-100 space-y-2"></div>
+            <div id="draft-course-panel" class="bg-navy-50/70 rounded-xl p-2 border border-navy-100 space-y-1"></div>
 
             <div class="grid grid-cols-2 gap-2.5">
               <div>
