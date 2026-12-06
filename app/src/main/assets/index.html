@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-l';
+    const APP_VERSION = '2026.12.06-m';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1453,13 +1453,13 @@
       return true;
     }
 
-    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'region' = 전체 찾기(시·도별, 개설된 방 모두). 예전 'available'·'all'은 전체 찾기로
+    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'near' = 거리순 찾기(내 위치에서 가까운 순), 'region' = 전체 찾기(시·도별, 개설된 방 모두). 예전 'available'·'all'은 전체 찾기로
     function getMyRegions() {
       return (state.user.preferredRegions || []).filter(Boolean);
     }
     function getFeedMode() {
       if (state.filters.feedMode === 'available' || state.filters.feedMode === 'all') return 'region';
-      if (['mine', 'region'].includes(state.filters.feedMode)) return state.filters.feedMode;
+      if (['mine', 'near', 'region'].includes(state.filters.feedMode)) return state.filters.feedMode;
       return getMyRegions().length ? 'mine' : 'region';
     }
 
@@ -1475,6 +1475,11 @@
           }
 
           // 지역 찾기: 고른 지역에 개설된 방은 참여 가능 여부와 상관없이 모두 보여 줌 (브랜드·희망 타수만 적용)
+          if (mode === 'near') {
+            if (state.filters.brand !== 'ALL' && room.brand !== state.filters.brand) return false;
+            if (state.filters.level !== 'ALL' && normalizeRoomLevel(room.level) !== normalizeRoomLevel(state.filters.level)) return false;
+            return true;
+          }
           if (mode === 'region') {
             if (!roomMatchesArea(room)) return false;
             if (state.filters.brand !== 'ALL' && room.brand !== state.filters.brand) return false;
@@ -2763,6 +2768,42 @@
       return [(SIDO_META[f.areaSido] || {}).short || f.areaSido, f.areaSgg !== 'ALL' ? f.areaSgg : '', f.areaGu !== 'ALL' ? f.areaGu : ''].filter(Boolean).join(' ');
     }
 
+    // 거리순 찾기: 휴대폰 위치 확인 (지도로 찾기와 같은 myLocation 사용)
+    let nearLocating = false;
+    function requestMyLocation(onDone) {
+      if (!navigator.geolocation) { showToast('이 기기에서는 위치 확인을 지원하지 않습니다.', 'error'); return; }
+      if (nearLocating) return;
+      nearLocating = true;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          nearLocating = false;
+          const lat = pos.coords.latitude, lng = pos.coords.longitude;
+          const nearest = findNearestSeoulGu(lat, lng);
+          myLocation = { lat, lng, accuracy: pos.coords.accuracy, gu: nearest.gu, inSeoul: nearest.km <= 7 };
+          if (typeof onDone === 'function') onDone(true);
+        },
+        (err) => {
+          nearLocating = false;
+          showToast(err && err.code === 1
+            ? '위치 권한이 꺼져 있습니다. 휴대폰 설정에서 스크린조인의 위치 권한을 허용해 주세요.'
+            : '현재 위치를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.', 'error');
+          if (typeof onDone === 'function') onDone(false);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+      );
+    }
+    // 내 위치에서 가까운 순 (좌표 모르는 방은 맨 뒤)
+    function sortRoomsByDistance(rooms) {
+      return rooms.map(r => {
+        const p = myLocation ? roomLatLng(r) : null;
+        return { room: r, km: p ? distanceKm(myLocation.lat, myLocation.lng, p.lat, p.lng) : null };
+      }).sort((a, b) => (a.km == null) - (b.km == null) || (a.km || 0) - (b.km || 0) || new Date(a.room.teeISO) - new Date(b.room.teeISO));
+    }
+    function kmLabel(km) {
+      return km < 1 ? `${Math.round(km * 1000)}m` : `${km < 10 ? km.toFixed(1) : Math.round(km)}km`;
+    }
+
+    let nearAutoAsked = false;
     function renderFeedView(container) {
       const filteredRooms = getFilteredRooms();
       const preferredRegions = state.user.preferredRegions || [];
@@ -2821,6 +2862,35 @@
         `;
       }).join('');
 
+      // 거리순 찾기
+      const nearReady = mode === 'near' && myLocation && storeDb && storeCoords;
+      if (mode === 'near') {
+        if (!storeDb || !storeCoords) {
+          Promise.all([loadStoreDb(), loadStoreCoords()]).then(() => {
+            if (getFeedMode() === 'near' && container.isConnected) renderFeedView(container);
+          });
+        }
+        if (!myLocation && !nearLocating && !nearAutoAsked) {
+          nearAutoAsked = true;
+          requestMyLocation(() => { if (getFeedMode() === 'near' && container.isConnected) renderFeedView(container); });
+        }
+      }
+      const nearListHtml = mode !== 'near' ? '' : (!nearReady
+        ? `<div class="bg-white rounded-2xl border border-navy-100 p-6 text-center text-xs text-slate-500">${myLocation ? '매장 위치를 불러오는 중…' : '내 현재 위치를 확인하는 중… 위치 권한을 허용해 주세요.'}</div>`
+        : sortRoomsByDistance(filteredRooms).map(({ room, km }) => `
+          <div class="space-y-1">
+            <div class="px-1 text-[11px] font-extrabold ${km == null ? 'text-slate-400' : 'text-skyacc-500'}">${km == null ? '📍 거리 정보 없음' : `📍 약 ${kmLabel(km)}`}</div>
+            ${renderRoomCard(room)}
+          </div>`).join(''));
+      const nearBoxHtml = mode !== 'near' ? '' : `
+          <div class="bg-skyacc-100 rounded-2xl p-3 border border-skyacc-400/40 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[11px] font-bold text-skyacc-500">📍 내 현재 위치 기준</div>
+              <div class="text-xs font-extrabold text-navy-900 truncate">${myLocation ? `위도 ${myLocation.lat.toFixed(4)}, 경도 ${myLocation.lng.toFixed(4)}${myLocation.accuracy ? ` · 오차 약 ${Math.round(myLocation.accuracy)}m` : ''}` : '위치를 확인하는 중…'}</div>
+            </div>
+            <button id="near-relocate-btn" type="button" class="px-2.5 py-1.5 rounded-xl bg-navy-900 text-white text-[11px] font-bold shrink-0">${myLocation ? '위치 다시 찾기' : '내 위치 찾기'}</button>
+          </div>`;
+
       const emptyHtml = mode === 'mine'
         ? `
           <div class="bg-white rounded-2xl border border-navy-100 p-8 text-center">
@@ -2844,10 +2914,13 @@
             ${renderPartnerBannerHtml()}
           </div>
 
-          <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
+          <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
             ${modeTab('mine', '내 활동지역')}
+            ${modeTab('near', '거리순 찾기')}
             ${modeTab('region', '전체 찾기')}
           </div>
+
+          ${nearBoxHtml}
 
           ${
             mode === 'mine'
@@ -2897,14 +2970,14 @@
             <div class="text-xs font-bold text-navy-900">
               ${mode === 'mine'
                 ? `내 활동지역 매장 <span class="text-skyacc-500 font-extrabold">${venueGroups.length}</span>곳 · 조인방 <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`
-                : `${mode === 'region' ? `${escapeHTML(areaFilterLabel() || '전국')} 조인방` : '전체 조인방'} <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`}
+                : `${mode === 'region' ? `${escapeHTML(areaFilterLabel() || '전국')} 조인방` : mode === 'near' ? '내 위치에서 가까운 조인방' : '전체 조인방'} <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`}
               ${state.filters.selectedVenueId ? `<span class="ml-1.5 px-2 py-0.5 rounded-full bg-navy-900 text-white text-[10px]">지도 매장 선택됨</span>` : ''}
             </div>
             <button id="reset-filters-btn" type="button" class="text-[11px] font-semibold text-slate-500 hover:text-navy-900 underline">필터 초기화</button>
           </div>
 
           <div id="feed-room-list" class="space-y-3">
-            ${filteredRooms.length ? (mode === 'mine' ? venueGroupsHtml : filteredRooms.map(r => renderRoomCard(r)).join('')) : emptyHtml}
+            ${filteredRooms.length ? (mode === 'mine' ? venueGroupsHtml : mode === 'near' ? nearListHtml : filteredRooms.map(r => renderRoomCard(r)).join('')) : emptyHtml}
           </div>
         </div>
       `;
@@ -2972,6 +3045,13 @@
       regionSearch.addEventListener('input', drawRegionPick);
       const regionClear = container.querySelector('#region-search-clear');
       if (regionClear) regionClear.addEventListener('click', () => setArea('ALL', 'ALL', 'ALL'));
+
+      const nearRelocateBtn = container.querySelector('#near-relocate-btn');
+      if (nearRelocateBtn) nearRelocateBtn.addEventListener('click', () => {
+        nearRelocateBtn.disabled = true;
+        nearRelocateBtn.textContent = '위치 확인 중…';
+        requestMyLocation(() => { if (container.isConnected) renderFeedView(container); });
+      });
 
       container.querySelector('#filter-brand').addEventListener('change', (e) => {
         state.filters.brand = e.target.value;
