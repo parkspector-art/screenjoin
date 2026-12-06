@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-z';
+    const APP_VERSION = '2026.12.06-za';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -3007,6 +3007,16 @@
             </div>
           </div>` : ''}`;
     }
+    // 전체 찾기 지역 선택 접기/펼치기: null = 자동(마지막 단계까지 고르면 접힘)
+    let areaPanelOpen = null;
+    function areaPickIsFinal() {
+      const f = state.filters;
+      if (!f.areaSido || f.areaSido === 'ALL' || !f.areaSgg || f.areaSgg === 'ALL') return false;
+      if (f.areaGu && f.areaGu !== 'ALL') return true;
+      const db = storeDb;
+      if (!db) return false;
+      return !db.stores.some(st => st.sido === f.areaSido && st.sgg === f.areaSgg && st.gu);
+    }
     function areaFilterLabel() {
       const f = state.filters;
       if (!f.areaSido || f.areaSido === 'ALL') return '';
@@ -3186,11 +3196,14 @@
           <div class="bg-white rounded-2xl p-3 border border-navy-100 space-y-2.5 shadow-2xs">
             <div class="grid grid-cols-1 gap-2">
               <div id="region-search-box" ${mode !== 'region' ? 'hidden' : ''} class="space-y-2">
-                <div class="flex items-center justify-between px-0.5">
-                  <span class="text-xs font-extrabold text-navy-900">지역으로 찾기</span>
-                  ${areaFilterLabel() || state.filters.region !== 'ALL'
-                    ? `<button type="button" id="region-search-clear" class="px-2.5 py-1 rounded-full bg-skyacc-500 text-white text-xs font-bold">${escapeHTML(areaFilterLabel() || state.filters.region)} ✕</button>`
-                    : `<span class="text-xs text-slate-400">전국</span>`}
+                <div class="flex items-center justify-between gap-2 px-0.5">
+                  <span class="shrink-0 whitespace-nowrap text-xs font-extrabold text-navy-900">지역으로 찾기</span>
+                  <span class="min-w-0 flex items-center justify-end gap-1.5">
+                    ${areaFilterLabel() || state.filters.region !== 'ALL'
+                      ? `<button type="button" id="region-search-clear" class="min-w-0 truncate whitespace-nowrap px-2.5 py-1 rounded-full bg-skyacc-500 text-white text-xs font-bold">${escapeHTML(areaFilterLabel() || state.filters.region)} ✕</button>`
+                      : `<span class="text-xs text-slate-400">전국</span>`}
+                    <button type="button" id="region-pick-toggle" hidden class="shrink-0 whitespace-nowrap px-2 py-1 rounded-lg text-[11px] leading-4 font-bold bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50"></button>
+                  </span>
                 </div>
                 <input id="filter-region-search" type="search" autocomplete="off" placeholder="시·군·구 이름 검색 (예: 강남, 수원, 해운대)" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2.5 text-sm font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
                 <div id="region-pick-list" class="space-y-2"></div>
@@ -3262,9 +3275,15 @@
       });
 
       const regionPickList = container.querySelector('#region-pick-list');
+      const regionPickToggle = container.querySelector('#region-pick-toggle');
+      if (regionPickToggle) regionPickToggle.addEventListener('click', () => {
+        areaPanelOpen = regionPickList.hidden;
+        drawRegionPick();
+      });
       const regionSearch = container.querySelector('#filter-region-search');
-      const setArea = (sido, sgg, gu) => {
+      const setArea = (sido, sgg, gu, collapse) => {
         state.filters.areaSido = sido; state.filters.areaSgg = sgg; state.filters.areaGu = gu;
+        areaPanelOpen = collapse && sido !== 'ALL' ? false : null;
         state.filters.region = 'ALL';
         state.filters.selectedVenueId = null;
         saveState();
@@ -3276,13 +3295,23 @@
         f.areaSido = 'ALL';
         const baseRooms = getFilteredRooms();
         Object.assign(f, saved);
+        const hasArea = !!areaFilterLabel();
+        const pickOpen = !hasArea || (areaPanelOpen === null ? !areaPickIsFinal() : areaPanelOpen);
+        regionSearch.hidden = !pickOpen;
+        regionPickList.hidden = !pickOpen;
+        if (regionPickToggle) {
+          regionPickToggle.hidden = !hasArea;
+          regionPickToggle.textContent = pickOpen ? '접기 ▴' : '변경 ▾';
+          regionPickToggle.setAttribute('aria-expanded', pickOpen ? 'true' : 'false');
+        }
+        if (!pickOpen) return;
         regionPickList.innerHTML = renderAreaPickerHtml(baseRooms, regionSearch.value.trim());
         regionPickList.querySelectorAll('[data-area-sido]').forEach(b => b.addEventListener('click', () => setArea(b.getAttribute('data-area-sido'), 'ALL', 'ALL')));
         regionPickList.querySelectorAll('[data-area-sgg]').forEach(b => b.addEventListener('click', () => setArea(state.filters.areaSido, b.getAttribute('data-area-sgg'), 'ALL')));
         regionPickList.querySelectorAll('[data-area-gu]').forEach(b => b.addEventListener('click', () => setArea(state.filters.areaSido, state.filters.areaSgg, b.getAttribute('data-area-gu'))));
         regionPickList.querySelectorAll('[data-area-hit]').forEach(b => b.addEventListener('click', () => {
           const v = JSON.parse(b.getAttribute('data-area-hit'));
-          setArea(v.sido, v.sgg || 'ALL', v.gu || 'ALL');
+          setArea(v.sido, v.sgg || 'ALL', v.gu || 'ALL', true);
         }));
       };
       if (!storeDb) loadStoreDb().then(() => { if (storeDb && container.isConnected && state.activeTab === 'feed') renderFeedView(container); });
@@ -5547,6 +5576,8 @@
       });
     }
 
+    // 내 정보 > 내 활동지역 접기/펼치기 (지역을 고른 뒤엔 '선택됨' 한 줄로 접힘)
+    let profileRegionOpen = false;
     function renderProfileView(container) {
       const u = state.user;
       const isVip = u.role === 'vip';
@@ -5673,10 +5704,13 @@
                   </div>
 
                   <div class="space-y-2">
-                    <div class="flex items-center justify-between">
-                      <label for="profile-region-select" class="text-xs font-bold text-[#1E3D7A]">내 활동지역 (최대 3곳)</label>
-                      <span id="profile-region-counter" class="text-xs font-extrabold text-[#11264D] tabular-nums">${regions.length}/3곳</span>
-                    </div>
+                    <button id="profile-region-toggle" type="button" aria-expanded="${profileRegionOpen || !regions.length ? 'true' : 'false'}" class="w-full flex items-center gap-1.5 text-left">
+                      <span class="shrink-0 text-xs font-bold text-[#1E3D7A]">내 활동지역</span>
+                      <span class="min-w-0 flex-1 truncate text-xs font-extrabold text-skyacc-500">${regions.length ? '✓ ' + escapeHTML(regions.join(', ')) : '(최대 3곳)'}</span>
+                      <span id="profile-region-counter" class="shrink-0 text-xs font-extrabold text-[#11264D] tabular-nums">${regions.length}/3곳</span>
+                      ${regions.length ? `<span id="profile-region-toggle-label" class="shrink-0 px-2 py-1 rounded-lg text-[11px] leading-4 font-bold bg-white text-navy-900 border border-navy-100">${profileRegionOpen ? '접기 ▴' : '변경 ▾'}</span>` : ''}
+                    </button>
+                    <div id="profile-region-body" ${profileRegionOpen || !regions.length ? '' : 'hidden'} class="space-y-2">
 
                     <select
                       id="profile-region-select"
@@ -5704,6 +5738,7 @@
                           >×</button>
                         </span>
                       `).join('')}
+                    </div>
                     </div>
                   </div>
 
@@ -5846,6 +5881,16 @@
         if (bioEl) state.user.bio = bioEl.value;
       };
 
+      const regionToggle = container.querySelector('#profile-region-toggle');
+      const regionBody = container.querySelector('#profile-region-body');
+      if (regionToggle && regionBody) regionToggle.addEventListener('click', () => {
+        if (!(state.user.preferredRegions || []).length) return;
+        profileRegionOpen = regionBody.hidden;
+        regionBody.hidden = !profileRegionOpen;
+        regionToggle.setAttribute('aria-expanded', profileRegionOpen ? 'true' : 'false');
+        const lbl = container.querySelector('#profile-region-toggle-label');
+        if (lbl) lbl.textContent = profileRegionOpen ? '접기 ▴' : '변경 ▾';
+      });
       const regionSelect = container.querySelector('#profile-region-select');
       if (regionSelect) {
         regionSelect.addEventListener('change', (e) => {
