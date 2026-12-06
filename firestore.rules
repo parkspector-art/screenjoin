@@ -52,7 +52,7 @@ service cloud.firestore {
     }
 
     // VIP 회원 신청: 본인만 '대기중'으로 신청(대기중이면 중복 신청 불가)·취소,
-    //  관리자만 목록 보기와 승인·거절
+    //  관리자만 목록 보기와 승인·거절·VIP 취소(cancelled)
     match /vipRequests/{uid} {
       allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow list: if isAdmin();
@@ -65,8 +65,8 @@ service cloud.firestore {
           && request.resource.data.uid == uid
           && request.resource.data.status == 'pending'
           && request.resource.data.get('plan', '') in ['', 'monthly', 'yearly'])
-        || (isAdmin() && resource.data.status == 'pending'
-          && request.resource.data.status in ['approved', 'rejected']
+        || (isAdmin()
+          && request.resource.data.status in ['approved', 'rejected', 'cancelled']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt']));
       allow delete: if (isMember() && request.auth.uid == uid) || isAdmin();
     }
