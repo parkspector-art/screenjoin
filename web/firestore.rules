@@ -111,11 +111,30 @@ service cloud.firestore {
     match /rooms/{roomId} {
       allow read: if signedIn();
       allow create: if isVerified() && !isBlocked() && request.resource.data.ownerUid == request.auth.uid;
+      //  - 방장이 아닌 회원은 자기 자신만 참여·취소할 수 있음 (다른 참여자를 빼거나 인원을 크게 바꾸지 못하게)
+      //  - 관리자는 삭제한 회원을 방에서 뺄 수 있음
+      function participantOnlyChange() {
+        return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['participants', 'participantUids', 'currentPlayers', 'hostTemp']);
+      }
+      function onlySelfJoinOrLeave() {
+        let before = resource.data.get('participantUids', []).toSet();
+        let after = request.resource.data.get('participantUids', []).toSet();
+        let beforeList = resource.data.get('participants', []);
+        let afterList = request.resource.data.get('participants', []);
+        return after.difference(before).hasOnly([request.auth.uid])
+          && before.difference(after).hasOnly([request.auth.uid])
+          && afterList.size() - beforeList.size() <= 1
+          && beforeList.size() - afterList.size() <= 1
+          && request.resource.data.get('currentPlayers', 1) - resource.data.get('currentPlayers', 1) <= 1
+          && resource.data.get('currentPlayers', 1) - request.resource.data.get('currentPlayers', 1) <= 1
+          && request.resource.data.get('hostTemp', 36.5) - resource.data.get('hostTemp', 36.5) <= 0.21
+          && resource.data.get('hostTemp', 36.5) - request.resource.data.get('hostTemp', 36.5) <= 0.21;
+      }
       allow update: if isVerified() && !isBlocked() && (
         (resource.data.ownerUid == request.auth.uid
           && request.resource.data.ownerUid == resource.data.ownerUid)
-        || request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['participants', 'participantUids', 'currentPlayers', 'hostTemp'])
+        || (participantOnlyChange() && (onlySelfJoinOrLeave() || isAdmin()))
       );
       allow delete: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
 
@@ -128,9 +147,12 @@ service cloud.firestore {
         allow read: if signedIn() && (inRoom() || isAdmin());
         // 관리자가 조인을 삭제할 때 채팅도 함께 삭제
         allow delete: if isAdmin();
+        // 방에서 나간 사람은 '참여를 취소했습니다' 안내만 남길 수 있음
         allow create: if isVerified() && !isBlocked()
           && request.resource.data.uid == request.auth.uid
-          && (inRoom() || request.resource.data.senderId == 'system');
+          && (inRoom() || (request.resource.data.senderId == 'system'
+            && request.resource.data.text is string
+            && request.resource.data.text.matches('.{1,40}님이 조인 참여를 취소했습니다[.]')));
       }
     }
   }
