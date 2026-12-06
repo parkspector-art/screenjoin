@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-m';
+    const APP_VERSION = '2026.12.06-n';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -3178,244 +3178,178 @@
       return { list: out, unknown };
     }
 
+    // ===== 지도로 찾기: 실제 지도(오픈스트리트맵 + Leaflet)에 내 위치와 조인방 매장 핀 =====
+    let leafletPromise = null;
+    function loadLeaflet() {
+      if (window.L) return Promise.resolve(window.L);
+      if (leafletPromise) return leafletPromise;
+      leafletPromise = new Promise((resolve, reject) => {
+        const css = document.createElement('link');
+        css.rel = 'stylesheet'; css.href = 'leaflet/leaflet.css';
+        document.head.appendChild(css);
+        const s = document.createElement('script');
+        s.src = 'leaflet/leaflet.js';
+        s.onload = () => resolve(window.L);
+        s.onerror = () => { leafletPromise = null; reject(new Error('leaflet')); };
+        document.head.appendChild(s);
+      });
+      return leafletPromise;
+    }
+    let realMap = null;
+    let mapSelectedKey = null;
+
     function renderMapView(container) {
-      const directory = getAllScreenStoreDirectory();
-      const myGu = myLocation ? myLocation.gu : null;
-      const mapVenues = myGu
-        ? directory.filter(v => v.region === myGu).slice(0, 10)
-        : directory.slice(0, 10);
-      const selectedVenue = mapVenues.find(v => v.id === state.filters.selectedVenueId) || null;
-      if (myLocation && (!storeDb || !storeCoords)) {
+      const ready = storeDb && storeCoords;
+      if (!ready) {
         Promise.all([loadStoreDb(), loadStoreCoords()]).then(() => {
-          if (myLocation && state.activeTab === 'map' && container.isConnected) renderMapView(container);
+          if (state.activeTab === 'map' && container.isConnected) renderMapView(container);
         });
       }
-      const nearby = myLocation && storeDb && storeCoords ? getNearbyRooms(myLocation) : null;
-      const venueRooms = selectedVenue
-        ? getRoomsForVenue(selectedVenue)
-        : state.rooms.filter(r => new Date(r.teeISO).getTime() >= Date.now() && (!myGu || r.region === myGu));
+      const upcoming = state.rooms.filter(r => r && !getRoomStatus(r).isPast);
+      // 같은 매장(좌표)끼리 묶기
+      const groups = new Map();
+      let unknown = 0;
+      if (ready) {
+        upcoming.forEach(r => {
+          const p = roomLatLng(r);
+          if (!p) { unknown += 1; return; }
+          const key = `${p.lat},${p.lng}`;
+          if (!groups.has(key)) groups.set(key, { key, lat: p.lat, lng: p.lng, name: r.venueName || '매장', rooms: [] });
+          groups.get(key).rooms.push(r);
+        });
+      }
+      if (mapSelectedKey && !groups.has(mapSelectedKey)) mapSelectedKey = null;
 
       container.innerHTML = `
         <div class="space-y-3">
           <div class="bg-white rounded-2xl p-3 border border-navy-100 flex items-center justify-between gap-2 shadow-2xs">
-            <div>
-              <h2 class="text-sm font-extrabold text-navy-900">매장 위치 기반 조인 맵</h2>
-              <p class="text-[11px] text-slate-500">핀을 탭하면 해당 매장 조인방이 아래에 표시됩니다.</p>
+            <div class="min-w-0">
+              <h2 class="text-sm font-extrabold text-navy-900">내 주변 조인방 지도</h2>
+              <p class="text-[11px] text-slate-500 truncate">${myLocation
+                ? `📍 위도 ${myLocation.lat.toFixed(4)}, 경도 ${myLocation.lng.toFixed(4)}${myLocation.accuracy ? ` · 오차 약 ${Math.round(myLocation.accuracy)}m` : ''}`
+                : '핀을 누르면 그 매장에 개설된 조인방이 나와요.'}</p>
             </div>
             <button id="find-my-location-btn" type="button" class="px-3 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 shadow-xs">
               ${svgIcon('crosshair', 'w-4 h-4 text-skyacc-400')}
-              <span>내 현재 위치로 찾기</span>
+              <span>${myLocation ? '위치 다시 찾기' : '내 현재 위치로 찾기'}</span>
             </button>
           </div>
 
-          ${myLocation ? `
-            <div class="bg-skyacc-100 rounded-2xl p-3 border border-skyacc-400/40 space-y-2">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <div class="text-[11px] font-bold text-skyacc-500">📍 내 휴대폰 현재 위치</div>
-                  <div class="text-sm font-extrabold text-navy-900">${myLocation.inSeoul ? `서울 ${escapeHTML(myLocation.gu)} 부근` : `서울 밖 (가장 가까운 곳: ${escapeHTML(myLocation.gu)})`}</div>
-                  <div class="text-[11px] text-slate-500">위도 ${myLocation.lat.toFixed(5)}, 경도 ${myLocation.lng.toFixed(5)}${myLocation.accuracy ? ` · 오차 약 ${Math.round(myLocation.accuracy)}m` : ''}</div>
-                </div>
-                <button id="clear-my-location-btn" type="button" class="px-2.5 py-1 rounded-xl bg-white border border-navy-100 text-navy-900 text-[11px] font-bold shrink-0">전체 보기</button>
-              </div>
-              <a href="https://www.google.com/maps/search/?api=1&query=${myLocation.lat},${myLocation.lng}" target="_blank" rel="noopener" class="block w-full text-center px-3 py-2 rounded-xl bg-white border border-navy-100 text-navy-900 text-xs font-bold">실제 지도에서 내 위치 보기</a>
-            </div>
-          ` : ''}
-
-          <div class="relative w-full h-72 rounded-3xl border border-navy-200 map-grid-bg overflow-hidden shadow-inner">
-            <svg class="absolute inset-0 w-full h-full pointer-events-none opacity-45" viewBox="0 0 100 100" preserveAspectRatio="none">
-              <path d="M 10 20 Q 45 35 88 22" stroke="#1E3D7A" stroke-width="1.1" fill="none" stroke-dasharray="2 1.5"/>
-              <path d="M 20 82 Q 48 52 82 65" stroke="#5E8BE6" stroke-width="1.3" fill="none"/>
-              <path d="M 52 5 L 48 95" stroke="#142B59" stroke-width="0.9" fill="none"/>
-            </svg>
-
-            <div class="absolute top-3 left-3 z-10 bg-white/90 backdrop-blur px-2.5 py-1 rounded-xl border border-navy-100 text-[11px] font-bold text-navy-900">
-              ${myGu ? `📍 내 위치 · ${escapeHTML(myGu)} 스크린 매장` : '서울시 전 자치구 스크린 거점'}
-            </div>
-
-            ${selectedVenue ? `
-              <button id="clear-map-pin-btn" type="button" class="absolute top-3 right-3 z-10 bg-navy-900 text-white px-2.5 py-1 rounded-xl text-[11px] font-bold shadow">
-                전체 핀 보기
-              </button>
-            ` : ''}
-
-            ${mapVenues.map((v, idx) => {
-              const count = getRoomsForVenue(v).length;
-              const isSelected = selectedVenue && selectedVenue.id === v.id;
-              const posX = v.x || (20 + ((idx * 17) % 64));
-              const posY = v.y || (22 + ((idx * 19) % 58));
-              return `
-                <button
-                  type="button"
-                  data-map-pin="${escapeHTML(v.id)}"
-                  style="left: ${posX}%; top: ${posY}%;"
-                  class="pin-pulse -translate-x-1/2 -translate-y-1/2 absolute z-10 flex flex-col items-center group focus:outline-none"
-                >
-                  <div class="px-2 py-1 rounded-full text-[11px] font-extrabold shadow-md border transition flex items-center gap-1 whitespace-nowrap ${
-                    isSelected
-                      ? 'bg-skyacc-500 text-white border-white scale-110'
-                      : 'bg-navy-900 text-white border-skyacc-400/50 group-hover:bg-navy-800'
-                  }">
-                    <span>${escapeHTML(v.name.slice(0, 7))}</span>
-                    <span class="px-1.5 py-0.2 rounded-full text-[10px] ${
-                      isSelected ? 'bg-white text-navy-900' : 'bg-skyacc-500 text-white'
-                    }">${count}방</span>
-                  </div>
-                </button>
-              `;
-            }).join('')}
+          <div class="relative" style="isolation:isolate;z-index:0">
+            <div id="real-map" class="w-full h-80 rounded-3xl border border-navy-200 overflow-hidden bg-navy-50 z-0"></div>
+            <div id="real-map-msg" class="absolute inset-0 flex items-center justify-center text-xs text-slate-500 pointer-events-none">지도를 불러오는 중…</div>
           </div>
 
-          <div class="bg-white rounded-2xl p-3.5 border border-navy-100 flex items-center justify-between gap-2">
-            ${
-              selectedVenue
-                ? `
-                  <div>
-                    <div class="text-[11px] font-bold text-skyacc-500">${escapeHTML(selectedVenue.region)} · ${escapeHTML(selectedVenue.brand)}</div>
-                    <div class="text-sm font-extrabold text-navy-900">${escapeHTML(selectedVenue.name)}</div>
-                    <div class="text-[11px] text-slate-500">${escapeHTML(selectedVenue.address)}</div>
-                  </div>
-                  <button id="map-create-here-btn" type="button" class="px-3 py-2 rounded-xl bg-skyacc-500 text-white text-xs font-bold shrink-0">
-                    이 매장 방 만들기
-                  </button>
-                `
-                : `
-                  ${myLocation ? `
-                  <div>
-                    <div class="text-xs font-extrabold text-navy-900">📍 내 위치 ${NEARBY_KM}km 이내 조인방 (${nearby ? nearby.list.length : '…'}개)</div>
-                    <div class="text-[11px] text-slate-500">${nearby ? `가까운 순으로 보여 드려요.${nearby.unknown ? ` 매장 위치를 모르는 방 ${nearby.unknown}개는 빠져요.` : ''}` : '매장 위치를 불러오는 중…'}</div>
-                  </div>` : `
-                  <div>
-                    <div class="text-xs font-extrabold text-navy-900">전체 매장의 모집 중 조인방 (${venueRooms.length}개)</div>
-                    <div class="text-[11px] text-slate-500">'내 현재 위치로 찾기'를 누르면 ${NEARBY_KM}km 이내 조인방만 보여 드려요.</div>
-                  </div>`}
-                `
-            }
-          </div>
-
-          <div id="map-room-list" class="space-y-3">
-            ${
-              !selectedVenue && myLocation
-                ? (nearby
-                  ? (nearby.list.length
-                    ? nearby.list.map(({ room, km }) => `
-                      <div class="space-y-1">
-                        <div class="px-1 text-[11px] font-extrabold text-skyacc-500">📍 약 ${km < 1 ? `${Math.round(km * 1000)}m` : `${km.toFixed(1)}km`}</div>
-                        ${renderRoomCard(room)}
-                      </div>`).join('')
-                    : `
-                    <div class="bg-white rounded-2xl border border-navy-100 p-6 text-center">
-                      <p class="text-xs font-bold text-navy-900 mb-2">내 위치 ${NEARBY_KM}km 이내에 개설된 조인방이 없습니다.</p>
-                      <button id="map-empty-create-btn" type="button" class="px-3.5 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">첫 조인방 개설하기</button>
-                    </div>`)
-                  : `<div class="bg-white rounded-2xl border border-navy-100 p-6 text-center text-xs text-slate-500">주변 조인방을 찾는 중…</div>`)
-              : venueRooms.length
-                ? venueRooms.map(r => renderRoomCard(r)).join('')
-                : `
-                  <div class="bg-white rounded-2xl border border-navy-100 p-6 text-center">
-                    <p class="text-xs font-bold text-navy-900 mb-2">이 매장에 현재 모집 중인 조인방이 없습니다.</p>
-                    <button id="map-empty-create-btn" type="button" class="px-3.5 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">첫 조인방 개설하기</button>
-                  </div>
-                `
-            }
-          </div>
+          <div id="map-list-head" class="bg-white rounded-2xl p-3.5 border border-navy-100"></div>
+          <div id="map-room-list" class="space-y-3"></div>
         </div>
       `;
 
-      container.querySelectorAll('[data-map-pin]').forEach(pinBtn => {
-        pinBtn.addEventListener('click', () => {
-          const vid = pinBtn.getAttribute('data-map-pin');
-          state.filters.selectedVenueId = state.filters.selectedVenueId === vid ? null : vid;
-          saveState();
-          renderMapView(container);
+      const listHead = container.querySelector('#map-list-head');
+      const listEl = container.querySelector('#map-room-list');
+      const drawList = () => {
+        const sel = mapSelectedKey ? groups.get(mapSelectedKey) : null;
+        let items;
+        let title;
+        let sub;
+        if (sel) {
+          items = sel.rooms.map(room => ({ room, km: myLocation ? distanceKm(myLocation.lat, myLocation.lng, sel.lat, sel.lng) : null }));
+          title = `${escapeHTML(sel.name)} 조인방 (${sel.rooms.length}개)`;
+          sub = '다른 핀을 누르거나 아래 버튼으로 전체를 다시 볼 수 있어요.';
+        } else if (myLocation && ready) {
+          const nb = getNearbyRooms(myLocation);
+          items = nb.list;
+          title = `📍 내 위치 ${NEARBY_KM}km 이내 조인방 (${items.length}개)`;
+          sub = `가까운 순으로 보여 드려요.${nb.unknown ? ` 매장 위치를 모르는 방 ${nb.unknown}개는 빠져요.` : ''}`;
+        } else {
+          items = upcoming.map(room => ({ room, km: null }));
+          title = `개설된 조인방 (${items.length}개)`;
+          sub = `'내 현재 위치로 찾기'를 누르면 내 주변 지도와 ${NEARBY_KM}km 이내 조인방을 보여 드려요.`;
+        }
+        listHead.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold text-navy-900">${title}</div>
+              <div class="text-[11px] text-slate-500">${sub}</div>
+            </div>
+            ${sel ? `<button id="map-clear-sel" type="button" class="px-2.5 py-1 rounded-xl bg-navy-50 border border-navy-100 text-navy-900 text-[11px] font-bold shrink-0">전체 보기</button>` : ''}
+          </div>`;
+        listEl.innerHTML = items.length
+          ? items.map(({ room, km }) => `
+            <div class="space-y-1">
+              ${km != null ? `<div class="px-1 text-[11px] font-extrabold text-skyacc-500">📍 약 ${kmLabel(km)}</div>` : ''}
+              ${renderRoomCard(room)}
+            </div>`).join('')
+          : `
+            <div class="bg-white rounded-2xl border border-navy-100 p-6 text-center">
+              <p class="text-xs font-bold text-navy-900 mb-2">${myLocation ? `내 위치 ${NEARBY_KM}km 이내에 개설된 조인방이 없습니다.` : '개설된 조인방이 없습니다.'}</p>
+              <button id="map-empty-create-btn" type="button" class="px-3.5 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">첫 조인방 개설하기</button>
+            </div>`;
+        const clr = listHead.querySelector('#map-clear-sel');
+        if (clr) clr.addEventListener('click', () => { mapSelectedKey = null; drawList(); updateMarkers(); });
+        const emptyCreateBtn = listEl.querySelector('#map-empty-create-btn');
+        if (emptyCreateBtn) emptyCreateBtn.addEventListener('click', () => switchTab('create'));
+        bindRoomCardClicks(listEl);
+      };
+
+      const markers = new Map();
+      const pinHtml = (g, active) => `<div style="position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;width:max-content" class="px-2 py-1 rounded-full text-[11px] font-extrabold shadow-md border ${active ? 'bg-skyacc-500 text-white border-white' : 'bg-navy-900 text-white border-skyacc-400/50'}">${escapeHTML(String(g.name).slice(0, 8))} <span class="px-1.5 rounded-full text-[10px] ${active ? 'bg-white text-navy-900' : 'bg-skyacc-500 text-white'}">${g.rooms.length}방</span></div>`;
+      const updateMarkers = () => {
+        if (!window.L) return;
+        markers.forEach((m, key) => m.setIcon(L.divIcon({ className: '', html: pinHtml(groups.get(key), key === mapSelectedKey), iconSize: [1, 1] })));
+      };
+
+      drawList();
+
+      loadLeaflet().then((L) => {
+        if (!container.isConnected) return;
+        const el = container.querySelector('#real-map');
+        const msg = container.querySelector('#real-map-msg');
+        if (realMap) { try { realMap.remove(); } catch (e) { /* 무시 */ } realMap = null; }
+        const center = myLocation ? [myLocation.lat, myLocation.lng] : [37.5665, 126.9780];
+        realMap = L.map(el, { zoomControl: true, attributionControl: true }).setView(center, myLocation ? 13 : 11);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+        }).addTo(realMap);
+        if (msg) msg.remove();
+        if (myLocation) {
+          L.circle(center, { radius: NEARBY_KM * 1000, color: '#5E8BE6', weight: 1, fillOpacity: 0.05 }).addTo(realMap);
+          L.circleMarker(center, { radius: 8, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(realMap).bindTooltip('내 위치');
+        }
+        groups.forEach((g, key) => {
+          const m = L.marker([g.lat, g.lng], { icon: L.divIcon({ className: '', html: pinHtml(g, key === mapSelectedKey), iconSize: [1, 1] }) }).addTo(realMap);
+          m.on('click', () => {
+            mapSelectedKey = mapSelectedKey === key ? null : key;
+            drawList();
+            updateMarkers();
+            const head = container.querySelector('#map-list-head');
+            if (head && mapSelectedKey) head.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+          markers.set(key, m);
         });
+        setTimeout(() => { try { realMap.invalidateSize(); } catch (e) { /* 무시 */ } }, 150);
+      }).catch(() => {
+        const msg = container.querySelector('#real-map-msg');
+        if (msg) msg.textContent = '지도를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.';
       });
-
-      const clearPinBtn = container.querySelector('#clear-map-pin-btn');
-      if (clearPinBtn) {
-        clearPinBtn.addEventListener('click', () => {
-          state.filters.selectedVenueId = null;
-          saveState();
-          renderMapView(container);
-        });
-      }
-
-      const clearMyLocBtn = container.querySelector('#clear-my-location-btn');
-      if (clearMyLocBtn) {
-        clearMyLocBtn.addEventListener('click', () => {
-          myLocation = null;
-          state.filters.selectedVenueId = null;
-          saveState();
-          renderMapView(container);
-        });
-      }
 
       const locBtn = container.querySelector('#find-my-location-btn');
       locBtn.addEventListener('click', () => {
-        if (!navigator.geolocation) {
-          showToast('이 기기에서는 위치 확인을 지원하지 않습니다.', 'error');
-          return;
-        }
         const label = locBtn.querySelector('span');
         locBtn.disabled = true;
         if (label) label.textContent = '위치 확인 중…';
-
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const lat = pos.coords.latitude;
-            const lng = pos.coords.longitude;
-            const nearest = findNearestSeoulGu(lat, lng);
-            myLocation = {
-              lat, lng,
-              accuracy: pos.coords.accuracy,
-              gu: nearest.gu,
-              inSeoul: nearest.km <= 7
-            };
-            state.filters.selectedVenueId = null;
-            saveState();
-            renderMapView(container);
+        requestMyLocation((ok) => {
+          if (ok) {
+            mapSelectedKey = null;
+            if (container.isConnected) renderMapView(container);
             showToast(`내 위치 ${NEARBY_KM}km 이내에 개설된 조인방을 보여드려요.`, 'success');
-          },
-          (err) => {
+          } else {
             locBtn.disabled = false;
-            if (label) label.textContent = '내 현재 위치로 찾기';
-            if (err && err.code === 1) {
-              showToast('위치 권한이 꺼져 있습니다. 휴대폰 설정에서 스크린조인의 위치 권한을 허용해 주세요.', 'error');
-            } else if (err && err.code === 3) {
-              showToast('위치 확인 시간이 초과되었습니다. 휴대폰의 위치(GPS)가 켜져 있는지 확인 후 다시 눌러 주세요.', 'error');
-            } else {
-              showToast('현재 위치를 확인하지 못했습니다. 휴대폰의 위치(GPS)를 켜고 다시 시도해 주세요.', 'error');
-            }
-          },
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
-        );
-      });
-
-      const createHereBtn = container.querySelector('#map-create-here-btn');
-      if (createHereBtn && selectedVenue) {
-        createHereBtn.addEventListener('click', () => {
-          state.createDraft.region = selectedVenue.region;
-          state.createDraft.venueName = selectedVenue.name;
-          state.createDraft.venueId = selectedVenue.id;
-          state.createDraft.brand = selectedVenue.brand;
-          switchTab('create');
-        });
-      }
-
-      const emptyCreateBtn = container.querySelector('#map-empty-create-btn');
-      if (emptyCreateBtn) {
-        emptyCreateBtn.addEventListener('click', () => {
-          if (selectedVenue) {
-            state.createDraft.region = selectedVenue.region;
-            state.createDraft.venueName = selectedVenue.name;
-            state.createDraft.venueId = selectedVenue.id;
-            state.createDraft.brand = selectedVenue.brand;
+            if (label) label.textContent = myLocation ? '위치 다시 찾기' : '내 현재 위치로 찾기';
           }
-          switchTab('create');
         });
-      }
-
-      bindRoomCardClicks(container.querySelector('#map-room-list'));
+      });
     }
 
     function openVipModal() {
