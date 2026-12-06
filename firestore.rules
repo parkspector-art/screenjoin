@@ -25,11 +25,50 @@ service cloud.firestore {
     }
 
     // 회원 프로필: 본인만 쓰기(삭제된 계정 제외), 본인과 관리자만 읽기
+    //  - 회원 등급(role·vipPlan·vipExpiresAt)은 본인이 VIP로 바꿀 수 없음
+    //    (가입 시 일반회원, 본인은 VIP 탈퇴=일반회원으로만 변경 가능)
+    //  - VIP 승인은 관리자만 등급 필드를 바꿔서 처리
     //  - 삭제는 본인(회원탈퇴) 또는 관리자(다른 관리자 계정은 불가)
+    function vipFieldsSame() {
+      return request.resource.data.get('role', 'member') == resource.data.get('role', 'member')
+        && request.resource.data.get('vipPlan', '') == resource.data.get('vipPlan', '')
+        && request.resource.data.get('vipExpiresAt', '') == resource.data.get('vipExpiresAt', '')
+        && request.resource.data.get('vipApprovedAt', '') == resource.data.get('vipApprovedAt', '');
+    }
+    function vipFieldsMember() {
+      return request.resource.data.get('role', 'member') == 'member'
+        && request.resource.data.get('vipPlan', '') == ''
+        && request.resource.data.get('vipExpiresAt', '') == '';
+    }
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create, update: if isMember() && request.auth.uid == uid && !isBlocked();
+      allow create: if isMember() && request.auth.uid == uid && !isBlocked()
+        && vipFieldsMember() && !('vipApprovedAt' in request.resource.data);
+      allow update: if (isMember() && request.auth.uid == uid && !isBlocked()
+          && (vipFieldsSame() || vipFieldsMember()))
+        || (isAdmin() && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['role', 'vipPlan', 'vipExpiresAt', 'vipApprovedAt', 'updatedAt']));
       allow delete: if (isMember() && request.auth.uid == uid) || (isAdmin() && !isAdminUid(uid));
+    }
+
+    // VIP 회원 신청: 본인만 '대기중'으로 신청(대기중이면 중복 신청 불가)·취소,
+    //  관리자만 목록 보기와 승인·거절
+    match /vipRequests/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isMember() && request.auth.uid == uid && !isBlocked()
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.plan in ['monthly', 'yearly'];
+      allow update: if (isMember() && request.auth.uid == uid && !isBlocked()
+          && resource.data.status != 'pending'
+          && request.resource.data.uid == uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.plan in ['monthly', 'yearly'])
+        || (isAdmin() && resource.data.status == 'pending'
+          && request.resource.data.status in ['approved', 'rejected']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt']));
+      allow delete: if (isMember() && request.auth.uid == uid) || isAdmin();
     }
 
     // 관리자가 삭제한 회원 표시: 본인은 확인만, 관리자만 등록·해제
