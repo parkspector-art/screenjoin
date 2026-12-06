@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-d';
+    const APP_VERSION = '2026.12.06-e';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -2543,6 +2543,8 @@
       const selSido = f.areaSido || 'ALL', selSgg = f.areaSgg || 'ALL', selGu = f.areaGu || 'ALL';
       const chipCls = (active) => `w-full text-center truncate px-1.5 py-2 rounded-lg text-xs font-bold transition ${
         active ? 'bg-skyacc-500 text-white' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
+      const sidoCls = (active) => `w-full text-center truncate px-1.5 py-3 rounded-xl text-sm font-extrabold transition ${
+        active ? 'bg-skyacc-500 text-white shadow-sm' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
       const cnt = (n, active) => n ? ` <span class="${active ? 'text-white/80' : 'text-skyacc-500'} font-extrabold">${n}</span>` : '';
       const locs = baseRooms.map(roomLocation);
       const countRooms = (pred) => locs.filter(pred).length;
@@ -2570,9 +2572,9 @@
       return `
         <div>
           <div class="text-sm font-extrabold text-navy-900 mb-1 px-0.5">① 시·도</div>
-          <div class="grid grid-cols-4 gap-1.5">
-            <button type="button" data-area-sido="ALL" class="${chipCls(selSido === 'ALL')}">전국${cnt(baseRooms.length, selSido === 'ALL')}</button>
-            ${db.sidos.map(s => `<button type="button" data-area-sido="${escapeHTML(s)}" title="${escapeHTML(s)}" class="${chipCls(selSido === s)}">${escapeHTML((SIDO_META[s] || {}).short || s)}${cnt(countRooms(l => l.sido === s), selSido === s)}</button>`).join('')}
+          <div class="grid grid-cols-4 gap-2">
+            <button type="button" data-area-sido="ALL" class="${sidoCls(selSido === 'ALL')}">전국${cnt(baseRooms.length, selSido === 'ALL')}</button>
+            ${db.sidos.map(s => `<button type="button" data-area-sido="${escapeHTML(s)}" title="${escapeHTML(s)}" class="${sidoCls(selSido === s)}">${escapeHTML((SIDO_META[s] || {}).short || s)}${cnt(countRooms(l => l.sido === s), selSido === s)}</button>`).join('')}
           </div>
         </div>
         ${selSido !== 'ALL' ? `
