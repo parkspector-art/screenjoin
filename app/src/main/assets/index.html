@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-x';
+    const APP_VERSION = '2026.12.06-y';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -4551,15 +4551,47 @@
       renderAuthContent();
     }
 
-    function generateTimeOptions(selectedTime) {
-      const options = [];
+    // 30분 단위 티업 시간. dateStr 이 오늘이면 이미 지난 시간은 회색으로 막음 (기기 시계 기준)
+    function teeTimeSlots() {
+      const slots = [];
       for (let h = 0; h <= 23; h++) {
-        for (let m = 0; m < 60; m += 30) {
-          const val = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-          options.push(`<option value="${val}" ${selectedTime === val ? 'selected' : ''}>${val}</option>`);
+        for (let m = 0; m < 60; m += 30) slots.push(`${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+      }
+      return slots;
+    }
+
+    function isTeeSlotPast(dateStr, timeStr) {
+      return isTeeBeforeNow(combineTeeISO(dateStr, timeStr));
+    }
+
+    // 고를 수 있는 가장 이른 시간 (없으면 null)
+    function firstOpenTeeSlot(dateStr) {
+      return teeTimeSlots().find(t => !isTeeSlotPast(dateStr, t)) || null;
+    }
+
+    // 방 만들기 초안의 날짜·시간을 오늘 기준으로 맞춤: 지난 날짜면 오늘로, 지난 시간이면 다음 가능한 시간으로
+    function syncDraftTeeToNow(draft) {
+      if (!draft) return false;
+      const before = `${draft.teeDate} ${draft.teeTime}`;
+      const today = formatDateISO(0);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(draft.teeDate || '')) || draft.teeDate < today) draft.teeDate = today;
+      if (!/^\d{2}:\d{2}$/.test(String(draft.teeTime || ''))) draft.teeTime = '19:30';
+      if (isTeeSlotPast(draft.teeDate, draft.teeTime)) {
+        const open = firstOpenTeeSlot(draft.teeDate);
+        if (open) {
+          draft.teeTime = open;
+        } else {
+          draft.teeDate = formatDateISO(1);
         }
       }
-      return options.join('');
+      return before !== `${draft.teeDate} ${draft.teeTime}`;
+    }
+
+    function generateTimeOptions(selectedTime, dateStr) {
+      return teeTimeSlots().map(val => {
+        const past = !!dateStr && isTeeSlotPast(dateStr, val) && val !== selectedTime;
+        return `<option value="${val}" ${selectedTime === val ? 'selected' : ''} ${past ? 'disabled class="text-slate-300" style="color:#cbd5e1"' : ''}>${val}${past ? ' (지남)' : ''}</option>`;
+      }).join('');
     }
 
     function renderCreateView(container) {
@@ -4609,6 +4641,9 @@
       }
 
       const d = state.createDraft;
+      if (syncDraftTeeToNow(d)) saveState();
+      const todayISO = formatDateISO(0);
+      const todayFull = !firstOpenTeeSlot(todayISO);
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -4659,15 +4694,16 @@
                   ].map(q => {
                     const targetISO = formatDateISO(q.offset);
                     const active = d.teeDate === targetISO;
-                    return `<button type="button" data-quick-date="${q.offset}" class="px-2 py-0.5 rounded-lg text-[11px] font-bold ${active ? 'bg-skyacc-500 text-white' : 'bg-navy-50 text-navy-800 border border-navy-100'}">${q.label}</button>`;
+                    const off = q.offset === 0 && todayFull;
+                    return `<button type="button" data-quick-date="${q.offset}" ${off ? 'disabled' : ''} class="px-2 py-0.5 rounded-lg text-[11px] font-bold ${off ? 'bg-slate-100 text-slate-300 border border-slate-100 cursor-not-allowed' : active ? 'bg-skyacc-500 text-white' : 'bg-navy-50 text-navy-800 border border-navy-100'}">${q.label}</button>`;
                   }).join('')}
                 </div>
               </div>
 
               <div class="grid grid-cols-2 gap-2">
-                <input id="draft-tee-date" type="date" value="${escapeHTML(d.teeDate)}" class="w-full min-w-0 rounded-xl border border-navy-100 bg-white px-2 py-2 text-xs font-semibold text-navy-900" />
+                <input id="draft-tee-date" type="date" min="${todayFull ? formatDateISO(1) : todayISO}" value="${escapeHTML(d.teeDate)}" class="w-full min-w-0 rounded-xl border border-navy-100 bg-white px-2 py-2 text-xs font-semibold text-navy-900" />
                 <select id="draft-tee-time" class="rounded-xl border border-navy-100 px-3 py-2 text-xs font-semibold text-navy-900 bg-white">
-                  ${generateTimeOptions(d.teeTime)}
+                  ${generateTimeOptions(d.teeTime, d.teeDate)}
                 </select>
               </div>
             </div>
@@ -4852,6 +4888,9 @@
       if (teeDateInput) {
         teeDateInput.addEventListener('change', (e) => {
           state.createDraft.teeDate = e.target.value;
+          if (syncDraftTeeToNow(state.createDraft) && e.target.value && e.target.value < formatDateISO(0)) {
+            showToast('지난 날짜는 선택할 수 없어 오늘로 맞췄습니다.', 'info');
+          }
           saveState();
           renderCreateView(container);
         });
@@ -4861,6 +4900,12 @@
       if (teeTimeSelect) {
         teeTimeSelect.addEventListener('change', (e) => {
           state.createDraft.teeTime = e.target.value;
+          if (syncDraftTeeToNow(state.createDraft)) {
+            showToast('이미 지난 시간이라 가장 가까운 시간으로 맞췄습니다.', 'info');
+            saveState();
+            renderCreateView(container);
+            return;
+          }
           saveState();
         });
       }
@@ -5010,6 +5055,12 @@
 
       container.querySelector('#create-room-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (syncDraftTeeToNow(state.createDraft)) {
+          saveState();
+          renderCreateView(container);
+          showToast(`선택한 시간이 지나 ${formatTeeDisplay(combineTeeISO(state.createDraft.teeDate, state.createDraft.teeTime))}(으)로 바꿨습니다. 확인 후 다시 눌러 주세요.`, 'error');
+          return;
+        }
         const title = (state.createDraft.title || '').trim();
         const venueName = (state.createDraft.venueName || '').trim() || '현장 협의';
         const teeISO = combineTeeISO(state.createDraft.teeDate || formatDateISO(0), state.createDraft.teeTime || '19:30');
@@ -6127,12 +6178,12 @@
                 <div class="grid grid-cols-2 gap-2">
                   <div>
                     <label class="block font-bold text-navy-900 mb-1">티업 날짜</label>
-                    <input id="edit-date" type="date" value="${escapeHTML(datePart)}" class="w-full rounded-xl border border-navy-100 bg-white px-3 py-2 font-semibold text-navy-900" />
+                    <input id="edit-date" type="date" min="${escapeHTML(datePart && datePart < formatDateISO(0) ? datePart : formatDateISO(0))}" value="${escapeHTML(datePart)}" class="w-full rounded-xl border border-navy-100 bg-white px-3 py-2 font-semibold text-navy-900" />
                   </div>
                   <div>
                     <label class="block font-bold text-navy-900 mb-1">티업 시간</label>
                     <select id="edit-time" class="w-full rounded-xl border border-navy-100 px-2.5 py-2 font-semibold text-navy-900 bg-white">
-                      ${generateTimeOptions(hhmm)}
+                      ${generateTimeOptions(hhmm, datePart)}
                     </select>
                   </div>
                 </div>
@@ -6234,6 +6285,17 @@
               renderDetail();
             });
 
+            const editDateEl = panel.querySelector('#edit-date');
+            const editTimeEl = panel.querySelector('#edit-time');
+            if (editDateEl && editTimeEl) {
+              editDateEl.addEventListener('change', () => {
+                const ds = editDateEl.value;
+                let tm = editTimeEl.value;
+                if (ds && isTeeSlotPast(ds, tm)) tm = firstOpenTeeSlot(ds) || tm;
+                editTimeEl.innerHTML = generateTimeOptions(tm, ds);
+              });
+            }
+
             panel.querySelector('#edit-room-form').addEventListener('submit', (e) => {
               e.preventDefault();
               if (!isUserHost(currentRoom)) {
@@ -6249,8 +6311,14 @@
               const tot = Number(panel.querySelector('#edit-total-spots').value);
               const cur = Math.min(tot, Math.max(1, Number(panel.querySelector('#edit-current-players').value || 1)));
 
+              const newTeeISO = combineTeeISO(panel.querySelector('#edit-date').value, panel.querySelector('#edit-time').value);
+              if (newTeeISO !== currentRoom.teeISO && isTeeBeforeNow(newTeeISO)) {
+                showToast('이미 지난 날짜·시간으로는 바꿀 수 없습니다.', 'error');
+                return;
+              }
+
               currentRoom.title = newTitle;
-              currentRoom.teeISO = combineTeeISO(panel.querySelector('#edit-date').value, panel.querySelector('#edit-time').value);
+              currentRoom.teeISO = newTeeISO;
               const newRegion = panel.querySelector('#edit-region').value;
               // 매장이나 지역을 바꾸면 이전 매장 주소 기준 지역 표시는 지움
               if (newVenue !== currentRoom.venueName || newRegion !== currentRoom.region) {
