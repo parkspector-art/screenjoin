@@ -40,11 +40,30 @@ service cloud.firestore {
         && request.resource.data.get('vipPlan', '') == ''
         && request.resource.data.get('vipExpiresAt', '') == '';
     }
+    // 휴대폰 본인인증: Firebase 서버가 SMS로 확인한 번호(토큰의 phone_number)만 인정
+    function verifiedPhone() {
+      return request.auth.token.get('phone_number', '');
+    }
+    //  - 가입(프로필 생성)은 인증된 번호로만, 그 번호를 본인 것으로 등록(phoneNumbers)한 뒤에만
+    function phoneVerifiedSignup() {
+      return verifiedPhone() is string && verifiedPhone().matches('[+]8210[0-9]{7,8}|[+]821[16789][0-9]{7,8}')
+        && request.resource.data.get('phoneE164', '') == verifiedPhone()
+        && exists(/databases/$(database)/documents/phoneNumbers/$(verifiedPhone()))
+        && get(/databases/$(database)/documents/phoneNumbers/$(verifiedPhone())).data.uid == request.auth.uid;
+    }
+    //  - 인증 후에는 휴대폰 번호·이름을 바꿀 수 없음
+    function phoneFieldsSame() {
+      return request.resource.data.get('phone', '') == resource.data.get('phone', '')
+        && request.resource.data.get('phoneE164', '') == resource.data.get('phoneE164', '')
+        && request.resource.data.get('realName', '') == resource.data.get('realName', '');
+    }
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if isMember() && request.auth.uid == uid && !isBlocked()
+        && phoneVerifiedSignup()
         && vipFieldsMember() && !('vipApprovedAt' in request.resource.data);
       allow update: if (isMember() && request.auth.uid == uid && !isBlocked()
+          && phoneFieldsSame()
           && (vipFieldsSame() || vipFieldsMember()))
         || (isAdmin() && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['role', 'vipPlan', 'vipExpiresAt', 'vipApprovedAt', 'updatedAt']));
@@ -86,7 +105,20 @@ service cloud.firestore {
       allow update, delete: if (isMember() && resource.data.uid == request.auth.uid) || isAdmin();
     }
 
-    // 휴대폰 번호 중복 확인용 (번호는 해시로만 저장)
+    // 인증된 휴대폰 번호 등록부 (문서 이름 = +82 형식 번호): 같은 번호 중복 가입 방지
+    //  - 본인이 SMS로 인증한 번호로만, 처음 한 번만 만들 수 있음 (덮어쓰기·수정 불가)
+    //  - 누구나 단건 조회(가입 여부 확인), 목록 조회 불가
+    //  - 삭제는 본인(회원탈퇴) 또는 관리자
+    match /phoneNumbers/{phoneNumber} {
+      allow get: if signedIn();
+      allow create: if isMember() && !isBlocked()
+        && phoneNumber == verifiedPhone()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'at']);
+      allow delete: if (isMember() && resource.data.uid == request.auth.uid) || isAdmin();
+    }
+
+    // 예전 휴대폰 번호 중복 확인용 (번호는 해시로만 저장)
     match /phoneIds/{hash} {
       allow get: if signedIn();
       allow create: if isMember() && request.resource.data.uid == request.auth.uid && !isBlocked();

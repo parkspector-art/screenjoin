@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-w';
+    const APP_VERSION = '2026.12.06-x';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -2573,6 +2573,11 @@
       state.activeChatRoomId = null;
       chatBoxRefresher = null;
       adminModalOpen = false;
+      // 휴대폰 인증만 하고 가입을 끝내지 않은 채 창을 닫으면 게스트로 되돌림
+      if (phoneSignupPending) {
+        phoneSignupPending = false;
+        ensureGuestSession();
+      }
     }
 
     function openModal(htmlContent, onMount) {
@@ -3731,12 +3736,18 @@
       let pwChecked = false;
       let pwCheckStatus = null;
       let pwCheckMessage = '';
+      let tempRealName = '';
       let tempPhone = '';
       let tempVerifyCode = '';
-      let sentVerifyCode = '';
       let phoneVerified = false;
-      let phoneStatus = null;
+      let phoneVerifiedE164 = '';
+      let phoneStatus = null;     // null / 'sent' / 'verified' / 'invalid' / 'expired' / 'locked'
       let phoneMessage = '';
+      let phoneConfirmation = null; // Firebase 인증번호 확인 객체
+      let phoneSentAt = 0;
+      let phoneSentE164 = '';
+      let phoneBusy = false;
+      let phoneTimerId = null;
       let nicknameCheckStatus = null;
       let nicknameCheckMessage = '';
 
@@ -3809,7 +3820,7 @@
           : 'text-slate-500 bg-navy-50/70 border-navy-100';
         const phoneFeedbackTone = phoneVerified || phoneStatus === 'sent'
           ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-          : phoneStatus === 'invalid'
+          : ['invalid', 'expired', 'locked'].includes(phoneStatus)
           ? 'text-rose-600 bg-rose-50 border-rose-200'
           : 'text-slate-500 bg-navy-50/70 border-navy-100';
 
@@ -3846,7 +3857,9 @@
                 : `
                   <div class="space-y-3">
                     <div class="bg-navy-50/60 rounded-2xl p-3 border border-navy-100 space-y-2">
-                      <label for="signup-nick-input" class="block text-xs font-bold text-navy-900">닉네임</label>
+                      <label for="signup-name-input" class="block text-xs font-bold text-navy-900">이름</label>
+                      <input id="signup-name-input" type="text" autocomplete="off" maxlength="20" value="${escapeHTML(tempRealName)}" placeholder="실명을 입력하세요" class="w-full rounded-xl border border-navy-100 bg-white px-3 py-2.5 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+                      <label for="signup-nick-input" class="block text-xs font-bold text-navy-900 pt-0.5">닉네임</label>
                       <div class="flex items-center gap-2">
                         <input id="signup-nick-input" type="text" autocomplete="off" maxlength="12" value="${escapeHTML(tempNickname)}" placeholder="2~12자 한글/영문/숫자/_" class="flex-1 min-w-0 rounded-xl border border-navy-100 bg-white px-3 py-2.5 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
                         <button id="check-nick-dup-btn" type="button" class="px-3 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shrink-0 transition">중복검사</button>
@@ -3855,6 +3868,30 @@
                         ${escapeHTML(nicknameCheckMessage || '닉네임을 입력한 뒤 중복검사 버튼을 눌러 주세요.')}
                       </div>
                     </div>
+                    <div class="bg-navy-50/60 rounded-2xl p-3 border ${phoneVerified ? 'border-emerald-300' : 'border-navy-100'} space-y-2">
+                      <div class="flex items-center justify-between">
+                        <label for="signup-phone-input" class="block text-xs font-bold text-navy-900">휴대폰 본인인증</label>
+                        ${phoneVerified ? `<span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">인증 완료</span>` : ''}
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <input id="signup-phone-input" type="tel" inputmode="numeric" autocomplete="off" maxlength="13" value="${escapeHTML(tempPhone)}" placeholder="010-0000-0000" ${phoneVerified ? 'disabled' : ''} class="flex-1 min-w-0 rounded-xl border border-navy-100 ${phoneVerified ? 'bg-slate-100 text-slate-500' : 'bg-white text-navy-900'} px-3 py-2.5 text-xs font-semibold focus:outline-none focus:border-skyacc-500" />
+                        ${phoneVerified ? '' : `<button id="send-phone-code-btn" type="button" ${phoneBusy ? 'disabled' : ''} class="px-3 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 disabled:opacity-50 text-white text-xs font-bold shrink-0 transition">${phoneConfirmation || phoneStatus === 'expired' ? '재발송' : '인증번호 발송'}</button>`}
+                      </div>
+                      ${!phoneVerified && phoneConfirmation ? `
+                        <div class="flex items-center gap-2">
+                          <div class="relative flex-1 min-w-0">
+                            <input id="signup-verify-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" value="${escapeHTML(tempVerifyCode)}" placeholder="인증번호 6자리" class="w-full rounded-xl border border-navy-100 bg-white pl-3 pr-14 py-2.5 text-xs font-semibold text-navy-900 tracking-widest focus:outline-none focus:border-skyacc-500" />
+                            <span id="phone-code-timer" class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-extrabold text-rose-600"></span>
+                          </div>
+                          <button id="verify-phone-code-btn" type="button" ${phoneBusy ? 'disabled' : ''} class="px-3 py-2.5 rounded-xl bg-skyacc-500 hover:bg-skyacc-400 disabled:opacity-50 text-white text-xs font-bold shrink-0 transition">인증 확인</button>
+                        </div>
+                      ` : ''}
+                      <div class="px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold ${phoneFeedbackTone}">
+                        ${escapeHTML(phoneMessage || '휴대폰 번호를 입력하고 인증번호 발송을 눌러 주세요. 문자로 받은 6자리를 3분 안에 입력해야 해요.')}
+                      </div>
+                    </div>
+                    <div class="space-y-3 ${phoneVerified ? '' : 'opacity-40 pointer-events-none select-none'}" ${phoneVerified ? '' : 'aria-disabled="true"'}>
+                    ${phoneVerified ? '' : `<p class="text-[11px] font-bold text-slate-500 text-center">휴대폰 본인인증을 마치면 아래 항목을 입력할 수 있어요.</p>`}
                     <div class="bg-navy-50/60 rounded-2xl p-3 border border-navy-100 space-y-2">
                       <label for="signup-email-input" class="block text-xs font-bold text-navy-900">이메일</label>
                       <input id="signup-email-input" type="email" inputmode="email" autocapitalize="none" autocomplete="off" maxlength="80" value="${escapeHTML(tempEmail)}" placeholder="example@email.com" class="w-full rounded-xl border border-navy-100 bg-white px-3 py-2.5 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
@@ -3892,6 +3929,7 @@
                     <div class="rounded-2xl p-3 border border-skyacc-400/40 bg-skyacc-400/10 space-y-1">
                       <div class="text-xs font-bold text-navy-900">이메일 인증</div>
                       <p class="text-[11px] font-semibold text-slate-600 leading-relaxed">가입 완료를 누르면 위에 입력한 이메일로 인증 메일이 발송돼요. 메일의 링크를 눌러 인증을 마쳐야 로그인할 수 있어요.</p>
+                    </div>
                     </div>
                     <div class="grid grid-cols-2 gap-2 pt-1">
                       <button id="back-to-login-btn" type="button" class="py-2.5 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold">로그인으로</button>
@@ -4162,15 +4200,52 @@
               });
             }
 
+            const nameInput = panel.querySelector('#signup-name-input');
+            if (nameInput) {
+              nameInput.addEventListener('input', (e) => { tempRealName = e.target.value; });
+            }
+
+            // 3분 남은 시간 표시 (창이 닫히면 멈춤)
+            const stopPhoneTimer = () => {
+              if (phoneTimerId) { clearInterval(phoneTimerId); phoneTimerId = null; }
+            };
+            const tickPhoneTimer = () => {
+              const el = document.getElementById('phone-code-timer');
+              if (!phoneConfirmation || phoneVerified || !document.getElementById('signup-phone-input')) {
+                stopPhoneTimer();
+                return;
+              }
+              const left = PHONE_CODE_TTL_MS - (Date.now() - phoneSentAt);
+              if (left <= 0) {
+                stopPhoneTimer();
+                phoneConfirmation = null;
+                tempVerifyCode = '';
+                phoneStatus = 'expired';
+                phoneMessage = '인증 시간(3분)이 지났어요. 재발송을 눌러 새 인증번호를 받아 주세요.';
+                renderAuthContent();
+                return;
+              }
+              const sec = Math.ceil(left / 1000);
+              if (el) el.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+            };
+            if (phoneConfirmation && !phoneVerified) {
+              tickPhoneTimer();
+              if (!phoneTimerId) phoneTimerId = setInterval(tickPhoneTimer, 1000);
+            }
+
             if (phoneInput) {
               phoneInput.addEventListener('input', (e) => {
                 const formatted = formatPhoneDigits(e.target.value);
+                if (formatted !== tempPhone) {
+                  // 번호를 바꾸면 이미 보낸 인증번호는 쓸 수 없음
+                  phoneConfirmation = null;
+                  tempVerifyCode = '';
+                  if (phoneStatus) {
+                    phoneStatus = null;
+                    phoneMessage = '';
+                  }
+                }
                 tempPhone = formatted;
-                phoneVerified = false;
-                sentVerifyCode = '';
-                tempVerifyCode = '';
-                phoneStatus = null;
-                phoneMessage = '';
                 if (e.target.value !== formatted) {
                   e.target.value = formatted;
                 }
@@ -4179,6 +4254,7 @@
 
             if (sendCodeBtn) {
               sendCodeBtn.addEventListener('click', async () => {
+                if (phoneBusy || phoneVerified) return;
                 const formatted = formatPhoneDigits(phoneInput ? phoneInput.value : tempPhone);
                 tempPhone = formatted;
                 if (!isValidMobilePhone(formatted)) {
@@ -4188,26 +4264,38 @@
                   showToast(phoneMessage, 'error');
                   return;
                 }
-                if ((state.accounts || {})[formatted]) {
-                  phoneStatus = 'invalid';
-                  phoneMessage = '이미 가입된 휴대폰 번호입니다. 휴대폰 번호 하나당 계정은 하나만 만들 수 있습니다.';
-                  renderAuthContent();
-                  showToast(phoneMessage, 'error');
+                const e164 = phoneToE164(formatted);
+                if (phoneConfirmation && phoneSentE164 === e164 && Date.now() - phoneSentAt < PHONE_RESEND_COOLDOWN_MS) {
+                  const wait = Math.ceil((PHONE_RESEND_COOLDOWN_MS - (Date.now() - phoneSentAt)) / 1000);
+                  showToast(`재발송은 ${wait}초 뒤에 할 수 있어요.`, 'error');
                   return;
                 }
-                if (isValidMobilePhone(formatted) && await cloudPhoneTaken(formatted)) {
-                  phoneStatus = 'invalid';
-                  phoneMessage = '이미 가입된 휴대폰 번호입니다. 휴대폰 번호 하나당 계정은 하나만 만들 수 있습니다.';
+                phoneBusy = true;
+                const original = sendCodeBtn.textContent;
+                sendCodeBtn.disabled = true;
+                sendCodeBtn.textContent = '발송 중…';
+                const res = await cloudSendPhoneCode(formatted);
+                phoneBusy = false;
+                if (!res.ok) {
+                  sendCodeBtn.disabled = false;
+                  sendCodeBtn.textContent = original;
+                  phoneStatus = res.locked ? 'locked' : 'invalid';
+                  phoneMessage = res.message;
                   renderAuthContent();
-                  showToast(phoneMessage, 'error');
+                  showToast(res.message, 'error');
                   return;
                 }
-                sentVerifyCode = String(Math.floor(100000 + Math.random() * 900000));
-                tempVerifyCode = sentVerifyCode;
-                phoneVerified = false;
+                stopPhoneTimer();
+                phoneConfirmation = res.confirmation;
+                phoneSentAt = Date.now();
+                phoneSentE164 = e164;
+                tempVerifyCode = '';
                 phoneStatus = 'sent';
-                phoneMessage = `인증번호 [${sentVerifyCode}]가 발송되었습니다. 인증확인 버튼을 눌러 주세요.`;
+                phoneMessage = `${formatted} 번호로 인증번호를 보냈어요. 문자로 받은 6자리를 3분 안에 입력해 주세요.`;
                 renderAuthContent();
+                showToast('인증번호를 보냈어요.', 'success');
+                const codeEl = document.getElementById('signup-verify-code-input');
+                if (codeEl) codeEl.focus();
               });
             }
 
@@ -4219,22 +4307,48 @@
             }
 
             if (verifyCodeBtn) {
-              verifyCodeBtn.addEventListener('click', () => {
-                const code = (verifyCodeInput ? verifyCodeInput.value : tempVerifyCode).trim();
+              verifyCodeBtn.addEventListener('click', async () => {
+                if (phoneBusy || phoneVerified) return;
+                const code = (verifyCodeInput ? verifyCodeInput.value : tempVerifyCode).replace(/\D/g, '');
                 tempVerifyCode = code;
-                if (!sentVerifyCode || code !== sentVerifyCode) {
-                  phoneVerified = false;
-                  phoneStatus = 'invalid';
-                  phoneMessage = '인증번호가 일치하지 않습니다. 다시 확인해 주세요.';
+                if (!phoneConfirmation || Date.now() - phoneSentAt >= PHONE_CODE_TTL_MS) {
+                  stopPhoneTimer();
+                  phoneConfirmation = null;
+                  phoneStatus = 'expired';
+                  phoneMessage = '인증 시간(3분)이 지났어요. 재발송을 눌러 새 인증번호를 받아 주세요.';
                   renderAuthContent();
                   showToast(phoneMessage, 'error');
                   return;
                 }
+                if (code.length !== 6) {
+                  showToast('인증번호 6자리를 입력해 주세요.', 'error');
+                  return;
+                }
+                phoneBusy = true;
+                verifyCodeBtn.disabled = true;
+                verifyCodeBtn.textContent = '확인 중…';
+                const res = await cloudConfirmPhoneCode(phoneConfirmation, code, phoneSentE164);
+                phoneBusy = false;
+                if (!res.ok) {
+                  if (res.locked || res.expired || res.taken) {
+                    stopPhoneTimer();
+                    phoneConfirmation = null;
+                    tempVerifyCode = '';
+                  }
+                  phoneStatus = res.locked ? 'locked' : res.expired ? 'expired' : 'invalid';
+                  phoneMessage = res.message;
+                  renderAuthContent();
+                  showToast(res.message, 'error');
+                  return;
+                }
+                stopPhoneTimer();
                 phoneVerified = true;
+                phoneVerifiedE164 = phoneSentE164;
+                phoneConfirmation = null;
                 phoneStatus = 'verified';
-                phoneMessage = '휴대폰 번호 인증이 완료되었습니다!';
+                phoneMessage = '휴대폰 본인인증이 완료되었습니다. 인증한 번호는 바꿀 수 없어요.';
                 renderAuthContent();
-                showToast(phoneMessage, 'success');
+                showToast('휴대폰 본인인증 완료!', 'success');
               });
             }
 
@@ -4261,10 +4375,26 @@
               tempSignupPw = pw1Val;
               tempSignupPwConfirm = pw2Val;
               const reg = tempRegion || '수원시';
-              const phoneVal = '';  // 휴대폰 인증 없음 (이메일 인증 사용)
-              tempPhone = phoneVal;
+              const realNameVal = String((nameInput ? nameInput.value : tempRealName) || '').trim();
+              tempRealName = realNameVal;
+              const phoneVal = tempPhone;
               const check = validateNickname(nick);
               const pwCheck = validateSignupPassword(pw1Val, pw2Val);
+
+              if (!/^[가-힣a-zA-Z ]{2,20}$/.test(realNameVal)) {
+                showToast(realNameVal ? '이름은 한글 또는 영문 2~20자로 입력해 주세요.' : '이름을 입력해 주세요.', 'error');
+                if (nameInput) nameInput.focus();
+                return;
+              }
+
+              // 휴대폰 본인인증을 마치지 않으면 가입할 수 없음
+              if (!phoneVerified || !phoneVerifiedE164 || phoneToE164(phoneVal) !== phoneVerifiedE164) {
+                phoneStatus = 'invalid';
+                phoneMessage = '휴대폰 본인인증을 먼저 완료해 주세요.';
+                renderAuthContent();
+                showToast(phoneMessage, 'error');
+                return;
+              }
 
               if (!check.ok) {
                 nicknameCheckStatus = check.status;
@@ -4340,6 +4470,8 @@
                   birthDate: birthVal,
                   gender: genderVal,
                   phone: phoneVal,
+                  phoneE164: phoneVerifiedE164,
+                  realName: realNameVal,
                   email: emailVal,
                   region: reg
                 });
@@ -4357,6 +4489,13 @@
                     pwChecked = false;
                     pwCheckStatus = 'invalid';
                     pwCheckMessage = res.message;
+                  } else if (res.field === 'phone') {
+                    // 인증이 풀렸거나 이미 가입된 번호: 처음부터 다시 인증
+                    phoneVerified = false;
+                    phoneVerifiedE164 = '';
+                    phoneConfirmation = null;
+                    phoneStatus = 'invalid';
+                    phoneMessage = res.message;
                   }
                   renderAuthContent();
                   showToast(res.message, 'error');
@@ -6613,6 +6752,8 @@
         birthDate: u.birthDate || '',
         gender: u.gender || '',
         phone: u.phone || '',
+        phoneE164: u.phoneE164 || '',
+        realName: u.realName || '',
         signedUpAt: u.signedUpAt || '',
         email: u.email || '',
         mannerTemp: Number(u.mannerTemp || 36.5),
@@ -6852,29 +6993,208 @@
       }
     }
 
-    async function cloudSignUp(p) {
+    // ===== 휴대폰 본인인증 (Firebase 전화번호 인증, 실제 SMS) =====
+    const PHONE_CODE_TTL_MS = 3 * 60 * 1000;       // 인증번호 유효시간 3분
+    const PHONE_RESEND_COOLDOWN_MS = 30 * 1000;    // 재발송은 30초 뒤부터
+    const PHONE_MAX_FAILS = 5;                     // 5회 틀리면
+    const PHONE_LOCK_MS = 10 * 60 * 1000;          // 10분 동안 인증 제한
+    var phoneSignupPending = false;                // 휴대폰 인증만 마친 가입 진행 중 세션
+    var phoneRecaptcha = null;
+
+    function phoneToE164(phone) {
+      const d = String(phone || '').replace(/\D/g, '');
+      return /^01[016789]\d{7,8}$/.test(d) ? '+82' + d.slice(1) : '';
+    }
+
+    function readPhoneLocks() {
+      try { return JSON.parse(localStorage.getItem('screenjoin-phone-locks') || '{}') || {}; } catch (e) { return {}; }
+    }
+    function writePhoneLocks(locks) {
+      try { localStorage.setItem('screenjoin-phone-locks', JSON.stringify(locks)); } catch (e) { /* 무시 */ }
+    }
+    function phoneLockLeftMs(e164) {
+      const rec = readPhoneLocks()[e164];
+      return rec && rec.until ? Math.max(0, rec.until - Date.now()) : 0;
+    }
+    function lockLeftText(ms) {
+      const min = Math.max(1, Math.ceil(ms / 60000));
+      return `인증번호를 ${PHONE_MAX_FAILS}회 잘못 입력해서 ${min}분 동안 인증할 수 없어요. 잠시 후 다시 시도해 주세요.`;
+    }
+    // 틀린 횟수 기록. 5회가 되면 잠금 시간(ms)을 돌려줌
+    function recordPhoneFail(e164) {
+      const locks = readPhoneLocks();
+      const rec = locks[e164] && !(locks[e164].until && locks[e164].until <= Date.now()) ? locks[e164] : { fails: 0 };
+      rec.fails = Number(rec.fails || 0) + 1;
+      if (rec.fails >= PHONE_MAX_FAILS) {
+        rec.until = Date.now() + PHONE_LOCK_MS;
+        rec.fails = 0;
+      }
+      locks[e164] = rec;
+      writePhoneLocks(locks);
+      return { fails: rec.fails, lockedMs: rec.until && rec.until > Date.now() ? rec.until - Date.now() : 0 };
+    }
+    function clearPhoneFails(e164) {
+      const locks = readPhoneLocks();
+      delete locks[e164];
+      writePhoneLocks(locks);
+    }
+
+    // reCAPTCHA(로봇 확인)는 화면에 보이지 않는 방식으로, 보낼 때마다 새로 만듦
+    function freshPhoneRecaptcha() {
+      try { if (phoneRecaptcha) phoneRecaptcha.clear(); } catch (e) { /* 무시 */ }
+      phoneRecaptcha = null;
+      const old = document.getElementById('sj-recaptcha-box');
+      if (old) old.remove();
+      const box = document.createElement('div');
+      box.id = 'sj-recaptcha-box';
+      const inner = document.createElement('div');
+      box.appendChild(inner);
+      document.body.appendChild(box);
+      phoneRecaptcha = new firebase.auth.RecaptchaVerifier(inner, { size: 'invisible' });
+      return phoneRecaptcha;
+    }
+
+    function phoneAuthErrorMessage(err) {
+      const code = String((err && err.code) || '');
+      if (code.includes('invalid-phone-number')) return '휴대폰 번호 형식을 확인해 주세요.';
+      if (code.includes('too-many-requests')) return '요청이 너무 많아 잠시 막혔어요. 잠시 후 다시 시도해 주세요.';
+      if (code.includes('quota-exceeded')) return '오늘 보낼 수 있는 문자 수를 넘었어요. 잠시 후 다시 시도해 주세요.';
+      if (code.includes('captcha-check-failed') || code.includes('invalid-app-credential')) return '로봇 확인에 실패했어요. 다시 시도해 주세요.';
+      if (code.includes('network-request-failed')) return '인터넷 연결을 확인해 주세요.';
+      if (code.includes('operation-not-allowed') || code.includes('billing-not-enabled') || code.includes('unauthorized-domain') || code.includes('not-supported')) {
+        return '지금은 문자 인증을 사용할 수 없어요. 관리자에게 문의해 주세요. (' + code.replace('auth/', '') + ')';
+      }
+      return '인증번호를 보내지 못했어요. 잠시 후 다시 시도해 주세요.' + (code ? ' (' + code.replace('auth/', '') + ')' : '');
+    }
+
+    async function cloudSendPhoneCode(phone) {
+      if (!fbAuth || !(await waitCloudReady())) return { ok: false, message: CLOUD_OFFLINE_MESSAGE };
+      const e164 = phoneToE164(phone);
+      if (!e164) return { ok: false, message: '올바른 휴대폰 번호(010-0000-0000)를 입력해 주세요.' };
+      const lockMs = phoneLockLeftMs(e164);
+      if (lockMs > 0) return { ok: false, locked: true, message: lockLeftText(lockMs) };
+      // 이미 가입된 번호면 문자를 보내지 않음
+      try {
+        const snap = await withTimeout(cloudDb.doc('phoneNumbers/' + e164).get(), 10000);
+        if ((snap.exists && (snap.data() || {}).uid !== claudeUid) || await cloudPhoneTaken(phone)) {
+          return { ok: false, message: '이미 가입된 휴대폰 번호입니다. 휴대폰 번호 하나당 계정은 하나만 만들 수 있어요.' };
+        }
+      } catch (e) {
+        console.warn('[스크린조인] 휴대폰 번호 중복 확인 실패', e);
+        return { ok: false, message: '휴대폰 번호를 확인하지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.' };
+      }
+      try {
+        fbAuth.languageCode = 'ko';
+        const confirmation = await fbAuth.signInWithPhoneNumber(e164, freshPhoneRecaptcha());
+        return { ok: true, confirmation, e164 };
+      } catch (err) {
+        console.warn('[스크린조인] 인증번호 발송 실패', err);
+        lastAuthErrorCode = String((err && err.code) || '');
+        return { ok: false, message: phoneAuthErrorMessage(err) };
+      }
+    }
+
+    // 인증번호 확인: Firebase 서버가 번호를 확인하면 그 번호의 계정으로 로그인됨
+    async function cloudConfirmPhoneCode(confirmation, code, e164) {
+      const lockMs = phoneLockLeftMs(e164);
+      if (lockMs > 0) return { ok: false, locked: true, message: lockLeftText(lockMs) };
       let cred;
       try {
-        cred = await fbAuth.createUserWithEmailAndPassword(p.email, p.password);
+        cred = await confirmation.confirm(code);
+      } catch (err) {
+        const c = String((err && err.code) || '');
+        console.warn('[스크린조인] 인증번호 확인 실패', err);
+        if (c.includes('invalid-verification-code') || c.includes('missing-verification-code')) {
+          const r = recordPhoneFail(e164);
+          if (r.lockedMs > 0) return { ok: false, locked: true, message: lockLeftText(r.lockedMs) };
+          return { ok: false, message: `인증번호가 맞지 않아요. (${r.fails}/${PHONE_MAX_FAILS}회, ${PHONE_MAX_FAILS}회 틀리면 10분 제한)` };
+        }
+        if (c.includes('code-expired') || c.includes('session-expired')) {
+          return { ok: false, expired: true, message: '인증번호가 만료됐어요. 재발송을 눌러 새 인증번호를 받아 주세요.' };
+        }
+        return { ok: false, message: phoneAuthErrorMessage(err) };
+      }
+      clearPhoneFails(e164);
+      const user = cred && cred.user;
+      phoneSignupPending = true;
+      // 이 번호로 이미 가입을 마친 계정이면 중복 가입 불가
+      let done = (user.providerData || []).some(x => x && x.providerId === 'password');
+      if (!done) {
+        try {
+          done = (await withTimeout(cloudDb.doc('users/' + user.uid).get(), 10000)).exists;
+        } catch (e) { /* 프로필이 없으면 가입 전 계정 */ }
+      }
+      if (done || user.phoneNumber !== e164) {
+        phoneSignupPending = false;
+        await ensureGuestSession();
+        return { ok: false, taken: true, message: '이미 가입된 휴대폰 번호입니다. 휴대폰 번호 하나당 계정은 하나만 만들 수 있어요.' };
+      }
+      return { ok: true, user };
+    }
+
+    async function cloudSignUp(p) {
+      // 휴대폰 인증으로 로그인된 계정에 이메일·비밀번호를 붙여서 가입 (번호는 Firebase 서버가 확인한 값)
+      const fbUser = fbAuth.currentUser;
+      if (!fbUser || fbUser.isAnonymous || !p.phoneE164 || fbUser.phoneNumber !== p.phoneE164) {
+        phoneSignupPending = false;
+        await ensureGuestSession();
+        return { ok: false, field: 'phone', message: '휴대폰 인증이 풀렸어요. 인증번호를 다시 받아 인증해 주세요.' };
+      }
+      const hasPassword = () => (fbUser.providerData || []).some(x => x && x.providerId === 'password');
+      const undoEmailLink = async () => {
+        try { if (hasPassword()) await fbUser.unlink('password'); } catch (e) { /* 무시 */ }
+      };
+      try {
+        if (!hasPassword()) {
+          await fbUser.linkWithCredential(firebase.auth.EmailAuthProvider.credential(p.email, p.password));
+        }
+        await fbUser.getIdToken(true);
       } catch (err) {
         console.warn('[스크린조인] 회원가입 실패', err);
         const code = String((err && err.code) || '');
-        const field = /email-already-in-use|invalid-email/.test(code) ? 'email' : code.includes('weak-password') ? 'password' : '';
+        if (/email-already-in-use|credential-already-in-use/.test(code)) {
+          return { ok: false, field: 'email', message: '이미 가입된 이메일입니다. 다른 이메일을 입력하거나 로그인해 주세요.' };
+        }
+        const field = /invalid-email/.test(code) ? 'email' : code.includes('weak-password') ? 'password' : '';
         return { ok: false, field, message: authErrorMessage(err, 'signup') };
       }
-      const fbUser = cred.user;
       await switchCloudUser(fbUser);
       p.loginId = fbUser.uid;
       const claim = await cloudClaimNickname(p.nick);
       if (claim !== 'ok') {
-        try { await fbUser.delete(); } catch (e) { /* 무시 */ }
-        await ensureGuestSession();
+        await undoEmailLink();
         return {
           ok: false,
           field: 'nickname',
           message: claim === 'taken'
             ? '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.'
             : '닉네임 확인 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+        };
+      }
+      // 같은 번호 중복 가입 방지: 번호 등록 문서는 처음 한 번만 만들 수 있음 (보안 규칙)
+      const phoneRef = cloudDb.doc('phoneNumbers/' + p.phoneE164);
+      try {
+        const existing = await withTimeout(phoneRef.get(), 10000);
+        if (!existing.exists) {
+          await withTimeout(phoneRef.set({ uid: fbUser.uid, at: new Date().toISOString() }), 10000);
+        } else if ((existing.data() || {}).uid !== fbUser.uid) {
+          throw Object.assign(new Error('phone-taken'), { code: 'phone-taken' });
+        }
+      } catch (err) {
+        console.warn('[스크린조인] 휴대폰 번호 등록 실패', err);
+        cloudReleaseNickname(p.nick);
+        await undoEmailLink();
+        const taken = /phone-taken|permission/.test(String((err && err.code) || ''));
+        if (taken) {
+          phoneSignupPending = false;
+          await ensureGuestSession();
+        }
+        return {
+          ok: false,
+          field: taken ? 'phone' : '',
+          message: taken
+            ? '이미 가입된 휴대폰 번호입니다. 휴대폰 번호 하나당 계정은 하나만 만들 수 있어요.'
+            : '휴대폰 번호를 등록하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.'
         };
       }
       state.user = profileToUser({
@@ -6885,6 +7205,8 @@
         birthDate: p.birthDate,
         gender: p.gender,
         phone: p.phone,
+        phoneE164: p.phoneE164,
+        realName: p.realName,
         signedUpAt: new Date().toISOString(),
         mannerTemp: 36.5,
         likesReceived: 0,
@@ -6900,8 +7222,10 @@
       if (!profileSaved) profileSaved = await saveProfileNow();
       if (!profileSaved) {
         try { await cloudUnregisterIds('', p.phone); } catch (e) { /* 무시 */ }
+        try { await phoneRef.delete(); } catch (e) { /* 무시 */ }
         cloudReleaseNickname(p.nick);
         try { await fbUser.delete(); } catch (e) { /* 무시 */ }
+        phoneSignupPending = false;
         state.user = { ...createInitialState().user };
         saveState();
         await ensureGuestSession();
@@ -6918,6 +7242,7 @@
       }
       state.user = { ...createInitialState().user };
       saveState();
+      phoneSignupPending = false;
       await ensureGuestSession();
       return { ok: true, email: p.email, verifySent };
     }
@@ -7054,6 +7379,9 @@
         await cloudChain;
         cloudReleaseNickname(state.user.nickname);
         await cloudUnregisterIds(state.user.loginId, state.user.phone);
+        if (state.user.phoneE164) {
+          try { await cloudDb.doc('phoneNumbers/' + state.user.phoneE164).delete(); } catch (e) { /* 무시 */ }
+        }
         await cloudDb.doc('users/' + user.uid).delete();
         await cloudChain;
         await user.delete();
