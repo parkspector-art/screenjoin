@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.05-zl';
+    const APP_VERSION = '2026.12.06-a';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1182,7 +1182,9 @@
           includePast: false,
           onlyAvailable: false,
           selectedVenueId: null,
-          mapGu: null
+          areaSido: 'ALL',
+          areaSgg: 'ALL',
+          areaGu: 'ALL'
         },
         createDraft: {
           title: '',
@@ -1487,6 +1489,7 @@
               return false;
             }
           }
+          if (mode !== 'mine' && !roomMatchesArea(room)) return false;
           if (state.filters.brand !== 'ALL' && room.brand !== state.filters.brand) {
             return false;
           }
@@ -2480,37 +2483,112 @@
       });
     }
 
-    // 조인 찾기 '지역으로 찾기' 스크롤 목록
-    function getRegionPickGroups(keyword) {
-      const kw = String(keyword || '').replace(/\s+/g, '');
-      const groups = REGION_GROUPS.map(g => ({ group: g.group, items: [...g.items] }));
-      const extras = new Set([...Object.keys(EXTRA_REGION_GROUPS), ...state.rooms.map(r => r.region).filter(Boolean)]);
-      extras.forEach(reg => {
-        if (ALL_REGIONS.includes(reg) || reg === '서울시' || reg === '수도권') return;
-        const g = groups.find(x => x.group === getRegionGroupForRegion(reg));
-        if (g && !g.items.includes(reg)) g.items.push(reg);
-      });
-      return groups.map(g => {
-        let items = g.items.sort((a, b) => String(a).localeCompare(String(b), 'ko'));
-        if (kw) items = items.filter(it => it.includes(kw) || g.group.includes(kw));
-        return { group: g.group, items };
-      }).filter(g => g.items.length);
+    // 조인 찾기 '지역으로 찾기': 매장 검색처럼 시·도 → 시·군·구 → 구
+    const roomLocCache = new Map();
+    function roomLocation(room) {
+      const key = [room.id, room.venueId, room.venueName, room.venueAddress, room.region].join('|');
+      if (storeDb && roomLocCache.has(key)) return roomLocCache.get(key);
+      let loc = null;
+      const st = findRoomStore(room);
+      if (st) loc = { sido: st.sido, sgg: st.sgg, gu: st.gu || '' };
+      if (!loc && storeDb) {
+        const area = room.venueAddress ? areaFromAddress(room.venueAddress) : (room.venueArea || '');
+        const parts = String(area).split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) {
+          const head = parts[0];
+          const sido = head === '광주' ? '전남광주통합특별시'
+            : Object.keys(SIDO_META).find(k => (SIDO_META[k].short || '').split('·')[0] === head);
+          if (sido) {
+            const sgg = head === '광주' ? '광주 ' + parts[1] : parts[1];
+            loc = { sido, sgg, gu: parts[2] || '' };
+          }
+        }
+      }
+      if (!loc && room.region) {
+        const r = room.region;
+        if (SEOUL_GU_LIST.includes(r)) loc = { sido: '서울특별시', sgg: r, gu: '' };
+        else {
+          const metro = Object.keys(SIDO_META).find(k => SIDO_META[k].region === r);
+          if (metro) loc = { sido: metro, sgg: '', gu: '' };
+          else if (storeDb) {
+            const s = storeDb.stores.find(x => x.sgg === r || x.region === r);
+            if (s) loc = { sido: s.sido, sgg: s.region === r && s.sgg !== r ? '' : s.sgg, gu: '' };
+          }
+        }
+      }
+      loc = loc || { sido: '', sgg: '', gu: '' };
+      if (storeDb) roomLocCache.set(key, loc);
+      return loc;
     }
-    function renderRegionPickListHtml(keyword) {
-      const cur = state.filters.region;
-      const btn = (val, label) => `<button type="button" data-pick-region="${escapeHTML(val)}" class="px-2 py-1.5 rounded-lg text-[11px] font-bold text-center truncate transition ${
-        cur === val ? 'bg-skyacc-500 text-white' : 'bg-navy-50 text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'
-      }">${escapeHTML(label)}</button>`;
-      const groups = getRegionPickGroups(keyword);
-      if (!groups.length) return `<div class="py-4 text-center text-[11px] text-slate-400">'${escapeHTML(keyword)}' 지역이 없어요.</div>`;
-      return (keyword ? '' : `<div class="grid grid-cols-1">${btn('ALL', '지역 전체')}</div>`) + groups.map(g => `
+    function roomMatchesArea(room) {
+      const f = state.filters;
+      if (!f.areaSido || f.areaSido === 'ALL') return true;
+      const loc = roomLocation(room);
+      if (loc.sido !== f.areaSido) return false;
+      if (f.areaSgg && f.areaSgg !== 'ALL' && loc.sgg !== f.areaSgg) return false;
+      if (f.areaGu && f.areaGu !== 'ALL' && loc.gu !== f.areaGu) return false;
+      return true;
+    }
+    function renderAreaPickerHtml(baseRooms, keyword) {
+      const db = storeDb;
+      if (!db) return `<div class="py-3 text-center text-[11px] text-slate-400">지역 목록을 불러오는 중…</div>`;
+      const f = state.filters;
+      const selSido = f.areaSido || 'ALL', selSgg = f.areaSgg || 'ALL', selGu = f.areaGu || 'ALL';
+      const chipCls = (active) => `w-full text-center truncate px-1.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
+        active ? 'bg-skyacc-500 text-white' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
+      const cnt = (n, active) => n ? ` <span class="${active ? 'text-white/80' : 'text-skyacc-500'} font-extrabold">${n}</span>` : '';
+      const locs = baseRooms.map(roomLocation);
+      const countRooms = (pred) => locs.filter(pred).length;
+      const kw = String(keyword || '').replace(/\s+/g, '');
+      if (kw) {
+        const seen = new Map();
+        db.stores.forEach(s => {
+          [[s.sgg, ''], [s.gu ? s.sgg : '', s.gu]].forEach(([sgg, gu]) => {
+            if (!sgg) return;
+            const label = [(SIDO_META[s.sido] || {}).short || s.sido, sgg, gu].filter(Boolean).join(' ');
+            if (!label.replace(/\s+/g, '').includes(kw) || seen.has(label)) return;
+            seen.set(label, { sido: s.sido, sgg, gu });
+          });
+        });
+        const hits = [...seen.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ko')).slice(0, 60);
+        if (!hits.length) return `<div class="py-3 text-center text-[11px] text-slate-400">'${escapeHTML(keyword)}' 지역이 없어요.</div>`;
+        return `<div class="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-0.5">${hits.map(([label, v]) => {
+          const n = countRooms(l => l.sido === v.sido && l.sgg === v.sgg && (!v.gu || l.gu === v.gu));
+          return `<button type="button" data-area-hit="${escapeHTML(JSON.stringify(v))}" class="${chipCls(false)}">${escapeHTML(label)}${cnt(n, false)}</button>`;
+        }).join('')}</div>`;
+      }
+      const sidoStores = selSido === 'ALL' ? [] : db.stores.filter(s => s.sido === selSido);
+      const sggs = [...new Set(sidoStores.map(s => s.sgg).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+      const gus = selSgg === 'ALL' ? [] : [...new Set(sidoStores.filter(s => s.sgg === selSgg).map(s => s.gu).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+      return `
         <div>
-          <div class="flex items-center justify-between px-0.5 py-0.5">
-            <span class="text-[10px] font-extrabold text-slate-500">${escapeHTML(g.group)}</span>
-            ${(g.group === '서울시' || g.group === '수도권') ? `<button type="button" data-pick-region="${escapeHTML(g.group)}" class="text-[10px] font-bold ${cur === g.group ? 'text-skyacc-500' : 'text-navy-800'}">${escapeHTML(g.group)} 전체</button>` : ''}
+          <div class="text-[11px] font-extrabold text-navy-900 mb-1 px-0.5">① 시·도</div>
+          <div class="grid grid-cols-4 gap-1.5">
+            <button type="button" data-area-sido="ALL" class="${chipCls(selSido === 'ALL')}">전국${cnt(baseRooms.length, selSido === 'ALL')}</button>
+            ${db.sidos.map(s => `<button type="button" data-area-sido="${escapeHTML(s)}" title="${escapeHTML(s)}" class="${chipCls(selSido === s)}">${escapeHTML((SIDO_META[s] || {}).short || s)}${cnt(countRooms(l => l.sido === s), selSido === s)}</button>`).join('')}
           </div>
-          <div class="grid grid-cols-4 gap-1">${g.items.map(it => btn(it, it)).join('')}</div>
-        </div>`).join('');
+        </div>
+        ${selSido !== 'ALL' ? `
+          <div class="bg-navy-50/80 rounded-2xl p-2.5 border border-navy-100">
+            <div class="text-[11px] font-extrabold text-navy-900 mb-1.5 px-0.5">② ${escapeHTML(selSido)} 시·군·구</div>
+            <div class="grid grid-cols-3 gap-1.5 max-h-32 overflow-y-auto pr-0.5">
+              <button type="button" data-area-sgg="ALL" class="${chipCls(selSgg === 'ALL')}">전체</button>
+              ${sggs.map(g => `<button type="button" data-area-sgg="${escapeHTML(g)}" class="${chipCls(selSgg === g)}">${escapeHTML(g)}${cnt(countRooms(l => l.sido === selSido && l.sgg === g), selSgg === g)}</button>`).join('')}
+            </div>
+          </div>` : ''}
+        ${selSgg !== 'ALL' && gus.length ? `
+          <div class="bg-skyacc-100/30 rounded-2xl p-2.5 border border-navy-100">
+            <div class="text-[11px] font-extrabold text-navy-900 mb-1.5 px-0.5">③ ${escapeHTML(selSgg)} 구</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button type="button" data-area-gu="ALL" class="${chipCls(selGu === 'ALL')}">전체</button>
+              ${gus.map(g => `<button type="button" data-area-gu="${escapeHTML(g)}" class="${chipCls(selGu === g)}">${escapeHTML(g)}${cnt(countRooms(l => l.sido === selSido && l.sgg === selSgg && l.gu === g), selGu === g)}</button>`).join('')}
+            </div>
+          </div>` : ''}`;
+    }
+    function areaFilterLabel() {
+      const f = state.filters;
+      if (!f.areaSido || f.areaSido === 'ALL') return '';
+      return [(SIDO_META[f.areaSido] || {}).short || f.areaSido, f.areaSgg !== 'ALL' ? f.areaSgg : '', f.areaGu !== 'ALL' ? f.areaGu : ''].filter(Boolean).join(' ');
     }
 
     function renderFeedView(container) {
@@ -2618,13 +2696,15 @@
 
           <div class="bg-white rounded-2xl p-3 border border-navy-100 space-y-2.5 shadow-2xs">
             <div class="grid grid-cols-1 gap-2">
-              <div id="region-search-box" ${mode === 'mine' ? 'hidden' : ''} class="space-y-1.5">
+              <div id="region-search-box" ${mode === 'mine' ? 'hidden' : ''} class="space-y-2">
                 <div class="flex items-center justify-between px-0.5">
                   <span class="text-[11px] font-extrabold text-navy-900">지역으로 찾기</span>
-                  ${state.filters.region !== 'ALL' ? `<button type="button" id="region-search-clear" class="px-2 py-0.5 rounded-full bg-skyacc-500 text-white text-[10px] font-bold">${escapeHTML(state.filters.region)} ✕</button>` : `<span class="text-[10px] text-slate-400">지역 전체</span>`}
+                  ${areaFilterLabel() || state.filters.region !== 'ALL'
+                    ? `<button type="button" id="region-search-clear" class="px-2 py-0.5 rounded-full bg-skyacc-500 text-white text-[10px] font-bold">${escapeHTML(areaFilterLabel() || state.filters.region)} ✕</button>`
+                    : `<span class="text-[10px] text-slate-400">전국</span>`}
                 </div>
-                <input id="filter-region-search" type="search" autocomplete="off" placeholder="지역 이름 검색 (예: 강남, 수원, 부산)" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
-                <div id="region-pick-list" class="max-h-48 overflow-y-auto rounded-xl border border-navy-100 bg-white p-1.5 space-y-1.5"></div>
+                <input id="filter-region-search" type="search" autocomplete="off" placeholder="시·군·구 이름 검색 (예: 강남, 수원, 해운대)" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+                <div id="region-pick-list" class="space-y-2"></div>
               </div>
 
               <div class="grid grid-cols-2 gap-2">
@@ -2664,6 +2744,7 @@
         btn.addEventListener('click', () => {
           state.filters.feedMode = btn.getAttribute('data-feed-mode');
           state.filters.region = 'ALL';
+          state.filters.areaSido = 'ALL'; state.filters.areaSgg = 'ALL'; state.filters.areaGu = 'ALL';
           state.filters.selectedVenueId = null;
           saveState();
           renderFeedView(container);
@@ -2692,26 +2773,33 @@
 
       const regionPickList = container.querySelector('#region-pick-list');
       const regionSearch = container.querySelector('#filter-region-search');
-      const drawRegionPick = () => {
-        regionPickList.innerHTML = renderRegionPickListHtml(regionSearch.value.trim());
-        regionPickList.querySelectorAll('[data-pick-region]').forEach(b => {
-          b.addEventListener('click', () => {
-            state.filters.region = b.getAttribute('data-pick-region');
-            state.filters.selectedVenueId = null;
-            saveState();
-            renderFeedView(container);
-          });
-        });
-      };
-      drawRegionPick();
-      regionSearch.addEventListener('input', drawRegionPick);
-      const regionClear = container.querySelector('#region-search-clear');
-      if (regionClear) regionClear.addEventListener('click', () => {
+      const setArea = (sido, sgg, gu) => {
+        state.filters.areaSido = sido; state.filters.areaSgg = sgg; state.filters.areaGu = gu;
         state.filters.region = 'ALL';
         state.filters.selectedVenueId = null;
         saveState();
         renderFeedView(container);
-      });
+      };
+      const drawRegionPick = () => {
+        const f = state.filters;
+        const saved = { areaSido: f.areaSido, areaSgg: f.areaSgg, areaGu: f.areaGu };
+        f.areaSido = 'ALL';
+        const baseRooms = getFilteredRooms();
+        Object.assign(f, saved);
+        regionPickList.innerHTML = renderAreaPickerHtml(baseRooms, regionSearch.value.trim());
+        regionPickList.querySelectorAll('[data-area-sido]').forEach(b => b.addEventListener('click', () => setArea(b.getAttribute('data-area-sido'), 'ALL', 'ALL')));
+        regionPickList.querySelectorAll('[data-area-sgg]').forEach(b => b.addEventListener('click', () => setArea(state.filters.areaSido, b.getAttribute('data-area-sgg'), 'ALL')));
+        regionPickList.querySelectorAll('[data-area-gu]').forEach(b => b.addEventListener('click', () => setArea(state.filters.areaSido, state.filters.areaSgg, b.getAttribute('data-area-gu'))));
+        regionPickList.querySelectorAll('[data-area-hit]').forEach(b => b.addEventListener('click', () => {
+          const v = JSON.parse(b.getAttribute('data-area-hit'));
+          setArea(v.sido, v.sgg || 'ALL', v.gu || 'ALL');
+        }));
+      };
+      if (!storeDb) loadStoreDb().then(() => { if (storeDb && container.isConnected && state.activeTab === 'feed') renderFeedView(container); });
+      drawRegionPick();
+      regionSearch.addEventListener('input', drawRegionPick);
+      const regionClear = container.querySelector('#region-search-clear');
+      if (regionClear) regionClear.addEventListener('click', () => setArea('ALL', 'ALL', 'ALL'));
 
       container.querySelector('#filter-brand').addEventListener('change', (e) => {
         state.filters.brand = e.target.value;
@@ -2734,6 +2822,9 @@
           includePast: false,
           onlyAvailable: false,
           selectedVenueId: null,
+          areaSido: 'ALL',
+          areaSgg: 'ALL',
+          areaGu: 'ALL',
           feedMode: state.filters.feedMode || ''
         };
         saveState();
