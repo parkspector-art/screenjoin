@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-y';
+    const APP_VERSION = '2026.12.06-z';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1993,14 +1993,32 @@
       panel.querySelectorAll('[data-pick-course]').forEach(btn => {
         btn.addEventListener('click', () => {
           state.createDraft.course = btn.getAttribute('data-pick-course');
+          coursePanelOpen = false;
           saveState();
           fillCoursePanel(container);
         });
       });
     }
+    // 골프장 선택 영역 접기/펼치기: null = 자동(골프장을 아직 안 골랐으면 펼침)
+    let coursePanelOpen = null;
     function fillCoursePanel(container) {
       const panel = container.querySelector('#draft-course-panel');
       if (!panel) return;
+      const curCourse = state.createDraft.course || '';
+      const panelOpen = coursePanelOpen === null ? !curCourse : (coursePanelOpen || !curCourse);
+      if (!panelOpen) {
+        panel.innerHTML = `
+          <button id="draft-course-summary" type="button" aria-expanded="false" class="w-full flex items-center gap-1.5 text-left py-0.5">
+            <span class="shrink-0 text-xs font-bold text-navy-900">골프장</span>
+            <span class="min-w-0 flex-1 truncate text-xs font-extrabold text-skyacc-500">✓ 선택됨: ${escapeHTML(curCourse)}</span>
+            <span class="shrink-0 px-2 py-1 rounded-lg text-[11px] leading-4 font-bold bg-white text-navy-900 border border-navy-100">변경 ▾</span>
+          </button>`;
+        panel.querySelector('#draft-course-summary').addEventListener('click', () => {
+          coursePanelOpen = true;
+          fillCoursePanel(container);
+        });
+        return;
+      }
       if (!courseDb) {
         loadCourseDb().then(() => { if (courseDb) fillCoursePanel(container); });
       }
@@ -2030,6 +2048,7 @@
               현장 협의
             </button>
             <div class="min-w-0 flex-1 text-right text-[11px] font-bold text-skyacc-500 truncate">✓ ${escapeHTML(d.course || '미지정')}</div>
+            ${d.course ? `<button id="draft-course-collapse" type="button" aria-expanded="true" class="shrink-0 px-2 py-1 rounded-lg text-[11px] leading-4 font-bold bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50">접기 ▴</button>` : ''}
         </div>
         <input id="draft-course-search" type="text" value="${escapeHTML(d.courseSearch || '')}" placeholder="골프장 이름·지역 검색 (전국)" class="w-full rounded-lg border border-navy-100 bg-white px-2 py-1 text-xs font-medium text-navy-900" />
         <div id="draft-course-areas" class="space-y-1 ${searching ? 'hidden' : ''}">
@@ -2053,9 +2072,15 @@
 
       panel.querySelector('#draft-course-onsite').addEventListener('click', () => {
         state.createDraft.course = '현장 협의';
+        coursePanelOpen = false;
         saveState();
         fillCoursePanel(container);
         showToast('골프장이 현장 협의로 설정되었습니다.');
+      });
+      const collapseBtn = panel.querySelector('#draft-course-collapse');
+      if (collapseBtn) collapseBtn.addEventListener('click', () => {
+        coursePanelOpen = false;
+        fillCoursePanel(container);
       });
       panel.querySelectorAll('[data-course-sido]').forEach(btn => {
         btn.addEventListener('click', () => {
