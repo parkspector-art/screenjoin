@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-q';
+    const APP_VERSION = '2026.12.06-r';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -3624,9 +3624,18 @@
 
           <div id="vip-plan-list" class="mt-4 space-y-2">${renderPlans()}</div>
 
+          ${vipRequestStatus === 'pending'
+            ? `<div class="mt-4 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-[11px] font-bold text-amber-800 leading-relaxed">VIP 회원 신청이 접수되어 관리자 승인을 기다리는 중입니다.</div>`
+            : vipRequestStatus === 'rejected'
+              ? `<div class="mt-4 rounded-xl bg-red-50 border border-red-200 px-3 py-2.5 text-[11px] font-bold text-red-700 leading-relaxed">지난 VIP 신청이 승인되지 않았습니다. 다시 신청하실 수 있습니다.</div>`
+              : ''}
           <div class="mt-4 grid grid-cols-2 gap-2.5">
-            <button type="button" data-close-modal class="py-2.5 px-3 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold">나중에 하기</button>
-            <button id="confirm-vip-upgrade-btn" type="button" class="py-2.5 px-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shadow">VIP 시작하기</button>
+            <button type="button" data-close-modal class="py-2.5 px-3 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold">닫기</button>
+            ${state.user.role === 'vip'
+              ? `<button type="button" disabled class="py-2.5 px-3 rounded-xl bg-navy-100 text-navy-900 text-xs font-bold">이미 VIP 회원</button>`
+              : vipRequestStatus === 'pending'
+                ? `<button type="button" disabled class="py-2.5 px-3 rounded-xl bg-amber-100 text-amber-800 text-xs font-bold">승인 대기중</button>`
+                : `<button id="apply-vip-request-btn" type="button" class="py-2.5 px-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-bold shadow disabled:opacity-50">VIP 회원 신청하기</button>`}
           </div>
         </div>
       `, (panel) => {
@@ -3638,27 +3647,96 @@
             listEl.querySelectorAll('[data-vip-plan]').forEach(bindPlan);
           });
         });
-        panel.querySelector('#confirm-vip-upgrade-btn').addEventListener('click', () => {
-          if (!state.user.isLoggedIn) {
-            state.user.isLoggedIn = true;
-            if (!state.user.nickname) state.user.nickname = '스크린골퍼';
-          }
-          const expires = new Date();
-          expires.setMonth(expires.getMonth() + (selectedPlan === 'yearly' ? 14 : 1));
-          state.user.role = 'vip';
-          state.user.vipPlan = selectedPlan;
-          state.user.vipExpiresAt = expires.toISOString();
-          saveState();
-          closeModal();
-          renderAll();
-          showToast(
-            selectedPlan === 'yearly'
-              ? 'VIP 연간 멤버십이 시작되었습니다! (2개월 무료 포함 14개월)'
-              : 'VIP 월간 멤버십이 시작되었습니다!',
-            'success'
-          );
-        });
+        const applyBtn = panel.querySelector('#apply-vip-request-btn');
+        if (applyBtn) {
+          applyBtn.addEventListener('click', async () => {
+            if (!state.user.isLoggedIn) {
+              closeModal();
+              openAuthModal('login');
+              showToast('로그인 후 VIP 회원 신청이 가능합니다.');
+              return;
+            }
+            applyBtn.disabled = true;
+            applyBtn.textContent = '신청 중…';
+            const res = await submitVipRequest(selectedPlan);
+            if (!res.ok) {
+              applyBtn.disabled = false;
+              applyBtn.textContent = 'VIP 회원 신청하기';
+              showToast(res.message, 'error');
+              return;
+            }
+            closeModal();
+            renderAll();
+            showToast('VIP 회원 신청이 접수되었습니다. 관리자 승인 후 VIP로 바뀝니다.', 'success');
+          });
+        }
       });
+    }
+
+    // ===== VIP 회원 신청 (vipRequests/{uid}) =====
+    async function submitVipRequest(plan) {
+      if (!cloudDb || !claudeUid || !isMemberSession()) {
+        return { ok: false, message: '서버에 연결된 회원만 신청할 수 있습니다. 다시 로그인해 주세요.' };
+      }
+      if (vipRequestStatus === 'pending') return { ok: false, message: '이미 신청하여 승인을 기다리는 중입니다.' };
+      try {
+        const ref = cloudDb.doc('vipRequests/' + claudeUid);
+        await withTimeout(ref.set({
+          uid: claudeUid,
+          nickname: state.user.nickname || '',
+          email: state.user.email || '',
+          phone: state.user.phone || '',
+          plan: plan === 'monthly' ? 'monthly' : 'yearly',
+          status: 'pending',
+          requestedAt: new Date().toISOString(),
+          decidedAt: ''
+        }), 10000);
+        vipRequestStatus = 'pending';
+        return { ok: true };
+      } catch (err) {
+        console.warn('[스크린조인] VIP 신청 실패', err);
+        const code = String((err && err.code) || '');
+        if (code.includes('permission-denied')) return { ok: false, message: '이미 신청하셨거나 신청할 수 없는 계정입니다.' };
+        return { ok: false, message: 'VIP 신청을 저장하지 못했습니다. 인터넷 연결을 확인해 주세요.' };
+      }
+    }
+
+    // 내 VIP 신청 상태와 등급(관리자 승인)을 실시간으로 받음
+    function stopMyVipSubscription() {
+      myVipUnsubs.forEach((fn) => { try { fn(); } catch (e) { /* 무시 */ } });
+      myVipUnsubs = [];
+      vipRequestStatus = '';
+    }
+
+    function startMyVipSubscription() {
+      if (myVipUnsubs.length || !cloudDb || !claudeUid) return;
+      const uid = claudeUid;
+      try {
+        myVipUnsubs.push(cloudDb.doc('vipRequests/' + uid).onSnapshot((snap) => {
+          if (uid !== claudeUid) return;
+          const prev = vipRequestStatus;
+          vipRequestStatus = snap.exists ? String((snap.data() || {}).status || '') : '';
+          if (prev === 'pending' && vipRequestStatus === 'rejected') showToast('VIP 회원 신청이 승인되지 않았습니다.', 'error');
+          if (prev !== vipRequestStatus) rerenderAfterCloud();
+        }, (err) => console.warn('[스크린조인] VIP 신청 상태 구독 실패', err)));
+        myVipUnsubs.push(cloudDb.doc('users/' + uid).onSnapshot((snap) => {
+          if (uid !== claudeUid || !snap.exists || !state.user.isLoggedIn) return;
+          const d = snap.data() || {};
+          const role = d.role === 'vip' ? 'vip' : 'member';
+          const vipPlan = String(d.vipPlan || '');
+          const vipExpiresAt = String(d.vipExpiresAt || '');
+          if (state.user.role === role && (state.user.vipPlan || '') === vipPlan && (state.user.vipExpiresAt || '') === vipExpiresAt) return;
+          const becameVip = role === 'vip' && state.user.role !== 'vip';
+          state.user.role = role;
+          state.user.vipPlan = vipPlan;
+          state.user.vipExpiresAt = vipExpiresAt;
+          saveState();
+          rerenderAfterCloud();
+          if (becameVip) showToast('VIP 회원 신청이 승인되었습니다! 이제 조인방을 만들 수 있어요.', 'success');
+        }, (err) => console.warn('[스크린조인] 회원 등급 구독 실패', err)));
+      } catch (e) {
+        console.warn('[스크린조인] VIP 구독 실패', e);
+      }
     }
 
     // Android 앱·Firebase 호스팅처럼 서버 연결이 꼭 필요한 환경인지
@@ -4402,8 +4480,8 @@
               </p>
             </div>
             <div class="space-y-2">
-              <button id="gate-apply-vip-btn" type="button" class="w-full py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow">
-                VIP 회원 신청하기
+              <button id="gate-apply-vip-btn" type="button" class="w-full py-3 rounded-xl ${vipRequestStatus === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-navy-900 hover:bg-navy-800 text-white'} text-xs font-extrabold shadow">
+                ${vipRequestStatus === 'pending' ? 'VIP 신청 승인 대기중' : 'VIP 회원 신청하기'}
               </button>
               ${
                 !state.user.isLoggedIn
@@ -5522,10 +5600,10 @@
                             <button
                               id="apply-vip-btn"
                               type="button"
-                              class="w-full py-3 px-4 rounded-2xl bg-[#DCE6F7] hover:bg-[#c8d8f3] text-[#142B59] text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                              class="w-full py-3 px-4 rounded-2xl ${vipRequestStatus === 'pending' ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200' : 'bg-[#DCE6F7] hover:bg-[#c8d8f3] text-[#142B59]'} text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
                             >
                               ${svgIcon('crown', 'w-4 h-4 text-[#142B59] shrink-0')}
-                              <span>(VIP) 가입하기</span>
+                              <span>${vipRequestStatus === 'pending' ? 'VIP 승인 대기중' : 'VIP 회원 신청하기'}</span>
                             </button>
                           `
                       }
@@ -5806,6 +5884,12 @@
             danger: true,
             onConfirm: () => {
               state.user.role = 'member';
+              state.user.vipPlan = '';
+              state.user.vipExpiresAt = '';
+              if (cloudDb && claudeUid && isMemberSession()) {
+                cloudDb.doc('users/' + claudeUid).set({ role: 'member', vipPlan: '', vipExpiresAt: '', updatedAt: new Date().toISOString() }, { merge: true })
+                  .catch((err) => console.warn('[스크린조인] VIP 탈퇴 저장 실패', err));
+              }
               saveState();
               renderAll();
               showToast('VIP 탈퇴가 완료되어 일반 회원으로 전환되었습니다.');
@@ -6556,6 +6640,11 @@
     var adminRooms = [];
     var adminRoomsStatus = 'loading';
     var adminRoomsUnsub = null;
+    var vipRequestStatus = '';        // 내 VIP 신청 상태: '' / 'pending' / 'approved' / 'rejected'
+    var myVipUnsubs = [];
+    var adminVipRequests = [];
+    var adminVipStatus = 'loading';
+    var adminVipUnsub = null;
 
     function memberRecordFromUser(u) {
       return {
@@ -6564,9 +6653,6 @@
         birthDate: u.birthDate || '',
         gender: u.gender || '',
         phone: u.phone || '',
-        role: u.role || 'member',
-        vipPlan: u.vipPlan || '',
-        vipExpiresAt: u.vipExpiresAt || '',
         signedUpAt: u.signedUpAt || '',
         email: u.email || '',
         mannerTemp: Number(u.mannerTemp || 36.5),
@@ -6686,6 +6772,12 @@
         try { adminRoomsUnsub(); } catch (e) { /* 무시 */ }
       }
       adminRoomsUnsub = null;
+      if (adminVipUnsub) {
+        try { adminVipUnsub(); } catch (e) { /* 무시 */ }
+      }
+      adminVipUnsub = null;
+      adminVipRequests = [];
+      adminVipStatus = 'loading';
       adminRooms = [];
       adminRoomsStatus = 'loading';
       adminRows = [];
@@ -6707,8 +6799,10 @@
       stopAdminSubscription();
       resetChatSubscriptions();
       stopMyRoomsSubscription();
+      stopMyVipSubscription();
       if (!fbUser || fbUser.isAnonymous || !cloudDb) return;
       startMyRoomsSubscription();
+      startMyVipSubscription();
       try {
         const adminDoc = await cloudDb.doc('admins/' + fbUser.uid).get();
         if (adminDoc.exists) {
@@ -7804,6 +7898,120 @@
       }).join('');
     }
 
+    function startAdminVipSubscription() {
+      if (adminVipUnsub || !cloudDb || !isAppAdmin) return;
+      adminVipStatus = 'loading';
+      try {
+        adminVipUnsub = cloudDb.collection('vipRequests').onSnapshot((snap) => {
+          adminVipRequests = snap.docs.map((d) => {
+            const a = d.data() || {};
+            return {
+              uid: d.id,
+              nickname: String(a.nickname || ''),
+              email: String(a.email || ''),
+              phone: String(a.phone || ''),
+              plan: a.plan === 'monthly' ? 'monthly' : 'yearly',
+              status: String(a.status || 'pending'),
+              requestedAt: String(a.requestedAt || ''),
+              decidedAt: String(a.decidedAt || '')
+            };
+          });
+          adminVipStatus = 'ready';
+          refreshAdminVip();
+        }, (err) => {
+          console.warn('[스크린조인] VIP 신청 목록 불러오기 실패', err);
+          adminVipUnsub = null;
+          adminVipStatus = 'error';
+          refreshAdminVip();
+        });
+      } catch (e) {
+        adminVipStatus = 'error';
+      }
+    }
+
+    function adminVipPendingCount() {
+      return adminVipRequests.filter(r => r.status === 'pending').length;
+    }
+
+    function adminVipListHtml() {
+      const box = (t) => `<div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">${t}</div>`;
+      if (!cloudDb) return box('서버에 연결된 뒤 볼 수 있습니다.');
+      if (adminVipStatus === 'error') return box('VIP 신청 목록을 불러오지 못했습니다. (Firestore 규칙 배포가 필요할 수 있습니다)');
+      if (adminVipStatus === 'loading') return box('VIP 신청 목록을 불러오는 중입니다.');
+      const pending = adminVipRequests.filter(r => r.status === 'pending').sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+      const done = adminVipRequests.filter(r => r.status !== 'pending').sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).slice(0, 30);
+      const planText = (p) => p === 'monthly' ? '월간 멤버십' : '연간 멤버십';
+      const row = (r) => {
+        const badge = r.status === 'pending'
+          ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-700">대기중</span>'
+          : r.status === 'approved'
+            ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-700">승인</span>'
+            : '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500">거절</span>';
+        return `
+          <div class="flex items-center justify-between gap-2 p-3 rounded-2xl border ${r.status === 'pending' ? 'border-amber-200 bg-amber-50/40' : 'border-navy-100 bg-white'}">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                ${badge}
+                <span class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(r.nickname || '(닉네임 없음)')}</span>
+                <span class="text-[10px] font-bold text-navy-700 shrink-0">${planText(r.plan)}</span>
+              </div>
+              <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(r.email || r.phone || '-')}</div>
+              <div class="text-[10px] text-slate-400 tabular-nums">신청 ${escapeHTML(r.requestedAt ? localDateText(r.requestedAt) : '-')}${r.decidedAt ? ` · 처리 ${escapeHTML(localDateText(r.decidedAt))}` : ''}</div>
+            </div>
+            ${r.status === 'pending' ? `
+              <div class="flex flex-col gap-1 shrink-0">
+                <button type="button" data-vip-approve="${escapeHTML(r.uid)}" class="px-2.5 py-1 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-[10px] font-bold transition disabled:opacity-40">승인</button>
+                <button type="button" data-vip-reject="${escapeHTML(r.uid)}" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 text-[10px] font-bold border border-slate-200 transition disabled:opacity-40">거절</button>
+              </div>` : ''}
+          </div>`;
+      };
+      if (!pending.length && !done.length) return box('아직 VIP 신청이 없습니다.');
+      return `
+        <div class="text-[11px] font-bold text-navy-900">승인 대기 ${pending.length}건</div>
+        ${pending.length ? pending.map(row).join('') : box('승인을 기다리는 신청이 없습니다.')}
+        ${done.length ? `<div class="text-[11px] font-bold text-slate-500 pt-2">처리한 신청</div>${done.map(row).join('')}` : ''}`;
+    }
+
+    function refreshAdminVip() {
+      const cnt = document.getElementById('admin-vip-badge');
+      if (cnt) {
+        const n = adminVipPendingCount();
+        cnt.textContent = n ? String(n) : '';
+        cnt.classList.toggle('hidden', !n);
+      }
+      if (state.activeTab !== 'admin' || adminSubTab !== 'vip') return;
+      const list = document.getElementById('admin-vip-list');
+      if (list) list.innerHTML = adminVipListHtml();
+    }
+
+    async function decideVipRequest(uid, approve) {
+      if (!isAdminSession() || !cloudDb || !isAppAdmin) return;
+      const req = adminVipRequests.find(r => r.uid === uid);
+      if (!req || req.status !== 'pending') return;
+      const now = new Date();
+      try {
+        const batch = cloudDb.batch();
+        if (approve) {
+          const expires = new Date(now.getTime());
+          expires.setMonth(expires.getMonth() + (req.plan === 'monthly' ? 1 : 14));
+          batch.set(cloudDb.doc('users/' + uid), {
+            role: 'vip',
+            vipPlan: req.plan,
+            vipExpiresAt: expires.toISOString(),
+            vipApprovedAt: now.toISOString(),
+            updatedAt: now.toISOString()
+          }, { merge: true });
+        }
+        batch.update(cloudDb.doc('vipRequests/' + uid), { status: approve ? 'approved' : 'rejected', decidedAt: now.toISOString() });
+        await withTimeout(batch.commit(), 10000);
+        showToast(approve ? `${req.nickname || '회원'}님을 VIP로 승인했습니다.` : `${req.nickname || '회원'}님의 VIP 신청을 거절했습니다.`, approve ? 'success' : 'info');
+      } catch (err) {
+        console.warn('[스크린조인] VIP 신청 처리 실패', err);
+        showToast('처리하지 못했습니다. ' + (String((err && err.code) || '').includes('permission') ? 'Firestore 규칙 배포가 필요합니다.' : '잠시 후 다시 시도해 주세요.'), 'error');
+        refreshAdminVip();
+      }
+    }
+
     function refreshAdminJoins() {
       if (state.activeTab !== 'admin' || adminSubTab !== 'joins') return;
       const list = document.getElementById('admin-join-list');
@@ -7817,8 +8025,9 @@
 
     function renderAdminView(container) {
       if (adminSubTab === 'joins') startAdminRoomsSubscription();
-      const subBtn = (id, label) => `
-        <button type="button" data-admin-sub="${id}" class="flex-1 py-2.5 rounded-xl text-xs font-extrabold transition ${adminSubTab === id ? 'bg-navy-900 text-white shadow' : 'text-navy-900 hover:bg-navy-100'}">${label}</button>`;
+      startAdminVipSubscription();
+      const subBtn = (id, label, extra) => `
+        <button type="button" data-admin-sub="${id}" class="flex-1 py-2.5 rounded-xl text-xs font-extrabold transition ${adminSubTab === id ? 'bg-navy-900 text-white shadow' : 'text-navy-900 hover:bg-navy-100'}">${label}${extra || ''}</button>`;
       const periodBtn = (id, label, countId) => `
         <button type="button" data-admin-period="${id}" class="flex-1 py-2 rounded-xl text-xs font-bold border transition ${adminJoinPeriod === id ? 'bg-skyacc-500 border-skyacc-500 text-white' : 'bg-white border-navy-100 text-navy-900 hover:bg-navy-50'}">${label} <span id="${countId}" class="tabular-nums"></span></button>`;
       const membersHtml = `
@@ -7834,6 +8043,9 @@
         </div>
         <input id="admin-join-search" type="text" placeholder="방 제목, 매장, 방장 검색" class="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
         <div id="admin-join-list" class="space-y-1.5"></div>`;
+      const vipHtml = `
+        <p class="text-[11px] text-slate-500 leading-relaxed">승인하면 그 회원이 바로 VIP 회원(신청한 월간·연간 기간)으로 바뀝니다.</p>
+        <div id="admin-vip-list" class="space-y-1.5">${adminVipListHtml()}</div>`;
       container.innerHTML = `
         <div class="space-y-3.5 pb-4">
           <div>
@@ -7842,9 +8054,10 @@
           </div>
           <div class="flex gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
             ${subBtn('members', '회원관리')}
+            ${subBtn('vip', 'VIP 신청', ` <span id="admin-vip-badge" class="${adminVipPendingCount() ? '' : 'hidden '}ml-0.5 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] tabular-nums">${adminVipPendingCount() || ''}</span>`)}
             ${subBtn('joins', '조인 관리')}
           </div>
-          ${adminSubTab === 'joins' ? joinsHtml : membersHtml}
+          ${adminSubTab === 'joins' ? joinsHtml : adminSubTab === 'vip' ? vipHtml : membersHtml}
         </div>
       `;
       container.querySelectorAll('[data-admin-sub]').forEach((btn) => {
@@ -7876,6 +8089,30 @@
           if (!btn) return;
           const row = adminRows.find(r => r.key === btn.getAttribute('data-admin-del'));
           if (row) openAdminDeleteConfirm(row);
+        });
+      }
+      const vList = container.querySelector('#admin-vip-list');
+      if (vList) {
+        vList.addEventListener('click', (e) => {
+          const ok = e.target.closest('[data-vip-approve]');
+          const no = e.target.closest('[data-vip-reject]');
+          const btn = ok || no;
+          if (!btn) return;
+          const uid = btn.getAttribute(ok ? 'data-vip-approve' : 'data-vip-reject');
+          const req = adminVipRequests.find(r => r.uid === uid);
+          if (!req) return;
+          openConfirm({
+            title: ok ? 'VIP 승인' : 'VIP 신청 거절',
+            message: ok
+              ? `${req.nickname || '회원'}님을 VIP(${req.plan === 'monthly' ? '월간' : '연간'} 멤버십)로 승인할까요?`
+              : `${req.nickname || '회원'}님의 VIP 신청을 거절할까요?`,
+            confirmText: ok ? '승인' : '거절',
+            danger: !ok,
+            onConfirm: () => {
+              btn.closest('div').querySelectorAll('button').forEach(b => { b.disabled = true; });
+              decideVipRequest(uid, !!ok);
+            }
+          });
         });
       }
       const jList = container.querySelector('#admin-join-list');
