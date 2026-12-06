@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-zd';
+    const APP_VERSION = '2026.12.06-ze';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -5704,20 +5704,19 @@
                   </div>
 
                   <div class="space-y-2">
-                    <button id="profile-region-toggle" type="button" aria-expanded="${profileRegionOpen || !regions.length ? 'true' : 'false'}" class="w-full text-left space-y-1">
+                    <button id="profile-region-toggle" type="button" aria-expanded="${profileRegionOpen || !regions.length ? 'true' : 'false'}" class="w-full text-left">
                       <span class="flex items-center gap-2">
                         <span class="shrink-0 text-base font-extrabold text-[#1E3D7A]">내 활동지역</span>
                         <span id="profile-region-counter" class="flex-1 text-sm font-extrabold text-[#11264D] tabular-nums">${regions.length}/3곳</span>
                         ${regions.length ? `<span id="profile-region-toggle-label" class="shrink-0 px-4 py-2 rounded-xl text-sm font-extrabold bg-skyacc-500 text-white shadow-2xs">${profileRegionOpen ? '접기 ▴' : '변경 ▾'}</span>` : ''}
                       </span>
-                      ${regions.length ? `<span class="block truncate text-base font-extrabold text-skyacc-500">✓ ${escapeHTML(regions.join(', '))}</span>` : ''}
                     </button>
-                    <div id="profile-region-body" ${profileRegionOpen || !regions.length ? '' : 'hidden'} class="flex items-center gap-1">
+                    <div id="profile-region-body" ${profileRegionOpen || !regions.length ? '' : 'hidden'} class="space-y-1.5">
 
                     <select
                       id="profile-region-select"
                       ${regions.length >= 3 ? 'disabled' : ''}
-                      class="min-w-0 flex-1 appearance-none text-center rounded-xl border border-[#DCE6F7] bg-[#F8FAFC] px-1 py-1.5 text-[10px] font-bold text-[#11264D] focus:outline-none focus:border-[#5E8BE6] disabled:opacity-60 disabled:cursor-not-allowed transition"
+                      class="w-full appearance-none rounded-xl border border-[#DCE6F7] bg-[#F8FAFC] px-3 py-2 text-base font-extrabold text-[#11264D] focus:outline-none focus:border-[#5E8BE6] disabled:opacity-60 disabled:cursor-not-allowed transition"
                     >
                       <option value="">${regions.length >= 3 ? '선택 완료' : '+ 활동지역 추가 선택 ▾'}</option>
                       ${REGION_GROUPS.map(g => `
@@ -5727,15 +5726,15 @@
                       `).join('')}
                     </select>
 
-                    <div id="profile-region-chips" class="flex shrink-0 flex-nowrap gap-0.5">
+                    <div id="profile-region-chips" class="${regions.length ? 'grid' : 'hidden'} grid-cols-3 gap-1.5">
                       ${regions.map(reg => `
-                        <span class="inline-flex items-center gap-0.5 whitespace-nowrap pl-1.5 pr-1 py-1 rounded-full bg-[#11264D] text-white text-[10px] leading-3 font-bold shadow-2xs">
-                          <span>${escapeHTML(reg)}</span>
+                        <span class="min-w-0 flex items-center justify-between gap-0.5 pl-2.5 pr-1.5 py-1.5 rounded-full bg-[#11264D] text-white text-[13px] tracking-tight font-bold shadow-2xs">
+                          <span class="truncate">${escapeHTML(reg)}</span>
                           <button
                             type="button"
                             data-remove-region="${escapeHTML(reg)}"
                             aria-label="${escapeHTML(reg)} 삭제"
-                            class="ml-0.5 text-white/80 hover:text-white font-extrabold leading-none focus:outline-none"
+                            class="shrink-0 px-0.5 text-white/80 hover:text-white font-extrabold leading-none focus:outline-none"
                           >×</button>
                         </span>
                       `).join('')}
