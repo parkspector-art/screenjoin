@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-r';
+    const APP_VERSION = '2026.12.06-s';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -3559,32 +3559,6 @@
     }
 
     function openVipModal() {
-      let selectedPlan = 'yearly';
-
-      const renderPlanCard = (id, name, price, sub, badge) => {
-        const active = selectedPlan === id;
-        return `
-          <button type="button" data-vip-plan="${id}" class="w-full text-left p-3.5 rounded-2xl border-2 flex items-center justify-between gap-2 transition ${
-            active ? 'border-skyacc-500 bg-skyacc-100/60' : 'border-navy-100 bg-white hover:bg-navy-50'
-          }">
-            <div>
-              <div class="text-[11px] font-bold text-navy-800">${name}</div>
-              <div class="text-base font-extrabold text-navy-950">${price}</div>
-              <div class="text-[11px] text-slate-500">${sub}</div>
-            </div>
-            <div class="flex flex-col items-end gap-1.5 shrink-0">
-              ${badge ? `<span class="px-2.5 py-1 rounded-xl bg-navy-900 text-white text-[11px] font-bold">${badge}</span>` : ''}
-              <span class="w-4 h-4 rounded-full border-2 ${active ? 'border-skyacc-500 bg-skyacc-500' : 'border-navy-200 bg-white'}"></span>
-            </div>
-          </button>
-        `;
-      };
-
-      const renderPlans = () => [
-        renderPlanCard('monthly', '월간 멤버십', '월 3,000원', '매월 이용 · 1개월 단위', ''),
-        renderPlanCard('yearly', '연간 멤버십', '연 33,000원', '2개월 무료 이용 추가 · 총 14개월 이용', '2개월 무료')
-      ].join('');
-
       openModal(`
         <div class="p-5">
           <div class="flex items-center justify-between mb-3">
@@ -3615,7 +3589,6 @@
             </div>
           </div>
 
-          <div id="vip-plan-list" class="mt-4 space-y-2">${renderPlans()}</div>
 
           ${vipRequestStatus === 'pending'
             ? `<div class="mt-4 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-[11px] font-bold text-amber-800 leading-relaxed">VIP 회원 신청이 접수되어 관리자 승인을 기다리는 중입니다.</div>`
@@ -3632,14 +3605,6 @@
           </div>
         </div>
       `, (panel) => {
-        panel.querySelectorAll('[data-vip-plan]').forEach(function bindPlan(btn) {
-          btn.addEventListener('click', () => {
-            selectedPlan = btn.getAttribute('data-vip-plan');
-            const listEl = panel.querySelector('#vip-plan-list');
-            listEl.innerHTML = renderPlans();
-            listEl.querySelectorAll('[data-vip-plan]').forEach(bindPlan);
-          });
-        });
         const applyBtn = panel.querySelector('#apply-vip-request-btn');
         if (applyBtn) {
           applyBtn.addEventListener('click', async () => {
@@ -3651,7 +3616,7 @@
             }
             applyBtn.disabled = true;
             applyBtn.textContent = '신청 중…';
-            const res = await submitVipRequest(selectedPlan);
+            const res = await submitVipRequest();
             if (!res.ok) {
               applyBtn.disabled = false;
               applyBtn.textContent = 'VIP 회원 신청하기';
@@ -3667,7 +3632,7 @@
     }
 
     // ===== VIP 회원 신청 (vipRequests/{uid}) =====
-    async function submitVipRequest(plan) {
+    async function submitVipRequest() {
       if (!cloudDb || !claudeUid || !isMemberSession()) {
         return { ok: false, message: '서버에 연결된 회원만 신청할 수 있습니다. 다시 로그인해 주세요.' };
       }
@@ -3679,7 +3644,6 @@
           nickname: state.user.nickname || '',
           email: state.user.email || '',
           phone: state.user.phone || '',
-          plan: plan === 'monthly' ? 'monthly' : 'yearly',
           status: 'pending',
           requestedAt: new Date().toISOString(),
           decidedAt: ''
@@ -7903,7 +7867,7 @@
               nickname: String(a.nickname || ''),
               email: String(a.email || ''),
               phone: String(a.phone || ''),
-              plan: a.plan === 'monthly' ? 'monthly' : 'yearly',
+              plan: a.plan === 'monthly' || a.plan === 'yearly' ? a.plan : '',
               status: String(a.status || 'pending'),
               requestedAt: String(a.requestedAt || ''),
               decidedAt: String(a.decidedAt || '')
@@ -7933,7 +7897,7 @@
       if (adminVipStatus === 'loading') return box('VIP 신청 목록을 불러오는 중입니다.');
       const pending = adminVipRequests.filter(r => r.status === 'pending').sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
       const done = adminVipRequests.filter(r => r.status !== 'pending').sort((a, b) => b.decidedAt.localeCompare(a.decidedAt)).slice(0, 30);
-      const planText = (p) => p === 'monthly' ? '월간 멤버십' : '연간 멤버십';
+      const planText = (p) => p === 'monthly' ? '월간 멤버십' : p === 'yearly' ? '연간 멤버십' : '';
       const row = (r) => {
         const badge = r.status === 'pending'
           ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-700">대기중</span>'
@@ -7985,12 +7949,16 @@
       try {
         const batch = cloudDb.batch();
         if (approve) {
-          const expires = new Date(now.getTime());
-          expires.setMonth(expires.getMonth() + (req.plan === 'monthly' ? 1 : 14));
+          let expiresAt = '';
+          if (req.plan) {
+            const expires = new Date(now.getTime());
+            expires.setMonth(expires.getMonth() + (req.plan === 'monthly' ? 1 : 14));
+            expiresAt = expires.toISOString();
+          }
           batch.set(cloudDb.doc('users/' + uid), {
             role: 'vip',
             vipPlan: req.plan,
-            vipExpiresAt: expires.toISOString(),
+            vipExpiresAt: expiresAt,
             vipApprovedAt: now.toISOString(),
             updatedAt: now.toISOString()
           }, { merge: true });
@@ -8037,7 +8005,7 @@
         <input id="admin-join-search" type="text" placeholder="방 제목, 매장, 방장 검색" class="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
         <div id="admin-join-list" class="space-y-1.5"></div>`;
       const vipHtml = `
-        <p class="text-[11px] text-slate-500 leading-relaxed">승인하면 그 회원이 바로 VIP 회원(신청한 월간·연간 기간)으로 바뀝니다.</p>
+        <p class="text-[11px] text-slate-500 leading-relaxed">승인하면 그 회원이 바로 VIP 회원으로 바뀝니다.</p>
         <div id="admin-vip-list" class="space-y-1.5">${adminVipListHtml()}</div>`;
       container.innerHTML = `
         <div class="space-y-3.5 pb-4">
@@ -8097,7 +8065,7 @@
           openConfirm({
             title: ok ? 'VIP 승인' : 'VIP 신청 거절',
             message: ok
-              ? `${req.nickname || '회원'}님을 VIP(${req.plan === 'monthly' ? '월간' : '연간'} 멤버십)로 승인할까요?`
+              ? `${req.nickname || '회원'}님을 VIP 회원으로 승인할까요?`
               : `${req.nickname || '회원'}님의 VIP 신청을 거절할까요?`,
             confirmText: ok ? '승인' : '거절',
             danger: !ok,

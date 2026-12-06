@@ -59,12 +59,12 @@ service cloud.firestore {
       allow create: if isMember() && request.auth.uid == uid && !isBlocked()
         && request.resource.data.uid == uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.plan in ['monthly', 'yearly'];
+        && request.resource.data.get('plan', '') in ['', 'monthly', 'yearly'];
       allow update: if (isMember() && request.auth.uid == uid && !isBlocked()
           && resource.data.status != 'pending'
           && request.resource.data.uid == uid
           && request.resource.data.status == 'pending'
-          && request.resource.data.plan in ['monthly', 'yearly'])
+          && request.resource.data.get('plan', '') in ['', 'monthly', 'yearly'])
         || (isAdmin() && resource.data.status == 'pending'
           && request.resource.data.status in ['approved', 'rejected']
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt']));
