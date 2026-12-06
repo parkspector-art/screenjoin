@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-i';
+    const APP_VERSION = '2026.12.06-j';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -1456,14 +1456,14 @@
       return true;
     }
 
-    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'region' = 지역 찾기(시·도별, 개설된 방 모두), 'all' = 개설된 방 전체
+    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'region' = 전체 찾기(시·도별, 개설된 방 모두). 예전 'available'·'all'은 전체 찾기로
     function getMyRegions() {
       return (state.user.preferredRegions || []).filter(Boolean);
     }
     function getFeedMode() {
-      if (state.filters.feedMode === 'available') return 'region';
-      if (['mine', 'region', 'all'].includes(state.filters.feedMode)) return state.filters.feedMode;
-      return getMyRegions().length ? 'mine' : 'all';
+      if (state.filters.feedMode === 'available' || state.filters.feedMode === 'all') return 'region';
+      if (['mine', 'region'].includes(state.filters.feedMode)) return state.filters.feedMode;
+      return getMyRegions().length ? 'mine' : 'region';
     }
 
     function getFilteredRooms() {
@@ -2667,9 +2667,9 @@
         ? `
           <div class="bg-white rounded-2xl border border-navy-100 p-8 text-center">
             <p class="text-sm font-bold text-navy-900 mb-1">내 활동지역에 개설된 조인방이 없습니다.</p>
-            <p class="text-xs text-slate-500 mb-4">${escapeHTML(myRegions.join(', '))} 매장에 아직 열린 방이 없어요. 전체보기로 다른 지역을 둘러보거나 직접 방을 만들어 보세요!</p>
+            <p class="text-xs text-slate-500 mb-4">${escapeHTML(myRegions.join(', '))} 매장에 아직 열린 방이 없어요. 전체 찾기로 다른 지역을 둘러보거나 직접 방을 만들어 보세요!</p>
             <div class="flex justify-center gap-2">
-              <button id="empty-show-all-btn" type="button" class="px-4 py-2 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold">전체보기</button>
+              <button id="empty-show-all-btn" type="button" class="px-4 py-2 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold">전체 찾기</button>
               <button id="empty-create-room-btn" type="button" class="px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">새 조인방 만들기</button>
             </div>
           </div>`
@@ -2686,10 +2686,9 @@
             ${renderPartnerBannerHtml()}
           </div>
 
-          <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
+          <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
             ${modeTab('mine', '내 활동지역')}
-            ${modeTab('region', '지역 찾기')}
-            ${modeTab('all', '전체보기')}
+            ${modeTab('region', '전체 찾기')}
           </div>
 
           ${
@@ -2769,8 +2768,9 @@
       const emptyShowAllBtn = container.querySelector('#empty-show-all-btn');
       if (emptyShowAllBtn) {
         emptyShowAllBtn.addEventListener('click', () => {
-          state.filters.feedMode = 'all';
+          state.filters.feedMode = 'region';
           state.filters.region = 'ALL';
+          state.filters.areaSido = 'ALL'; state.filters.areaSgg = 'ALL'; state.filters.areaGu = 'ALL';
           saveState();
           renderFeedView(container);
         });
