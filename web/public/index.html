@@ -1139,6 +1139,8 @@
         venueId: null,
         brand: preferredBrand,
         courseRegion: 'ALL',
+        courseSido: 'POP',
+        courseSgg: 'ALL',
         courseSearch: '',
         course: '스카이72 CC (하늘코스)',
         totalSpots: 4,
@@ -1205,6 +1207,8 @@
           venueId: null,
           brand: '골프존파크',
           courseRegion: 'ALL',
+          courseSido: 'POP',
+          courseSgg: 'ALL',
           courseSearch: '',
           course: '스카이72 CC (하늘코스)',
           totalSpots: 4,
@@ -1927,6 +1931,167 @@
           return { updated: '', sidos: [], stores: [] };
         });
       return storeDbPromise;
+    }
+
+    // ===== 방 만들기 '골프장 선택' (문화체육관광부 전국 골프장 현황 → courses-kr.json) =====
+    // 인기 코스 + 시·도 → 시·군·구 별 전국 골프장 목록. 검색은 전국 대상.
+    let courseDb = null;
+    let courseDbPromise = null;
+    function loadCourseDb() {
+      if (courseDb) return Promise.resolve(courseDb);
+      if (courseDbPromise) return courseDbPromise;
+      courseDbPromise = fetch('courses-kr.json', { cache: 'no-cache' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          const sidos = (data && data.sidos) || [];
+          const courses = ((data && data.courses) || []).map(([name, si, sgg, holes, kind]) => ({
+            name, sido: sidos[si] || '', sgg: sgg || '', holes: Number(holes) || 0, kind: kind || '',
+            searchText: String(name + ' ' + (sgg || '')).toLowerCase().replace(/\s+/g, '')
+          }));
+          courseDb = { sidos: sidos.filter(sd => courses.some(c => c.sido === sd)), courses };
+          return courseDb;
+        })
+        .catch(() => {
+          courseDbPromise = null;
+          return { sidos: [], courses: [] };
+        });
+      return courseDbPromise;
+    }
+    function courseItemHtml(name, sub, selected) {
+      return `
+        <button type="button" data-pick-course="${escapeHTML(name)}" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs flex items-center justify-between transition ${
+          selected ? 'bg-navy-900 text-white font-bold' : 'bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50'
+        }">
+          <span class="truncate">${escapeHTML(name)} <span class="text-[10px] opacity-75">${escapeHTML(sub)}</span></span>
+          <span class="text-[10px] shrink-0 ml-1">${selected ? '선택됨' : '선택'}</span>
+        </button>`;
+    }
+    function courseSubText(c, withSido) {
+      const where = [withSido ? ((SIDO_META[c.sido] || {}).short || c.sido) : '', c.sgg].filter(Boolean).join(' ');
+      return '(' + [where, c.holes ? c.holes + '홀' : '', c.kind].filter(Boolean).join(' · ') + ')';
+    }
+    function courseListHtml(db, d) {
+      const q = String(d.courseSearch || '').toLowerCase().replace(/\s+/g, '');
+      const cur = d.course || '';
+      let items = [];
+      if (q) {
+        const pop = SCREEN_COURSES.filter(c => (c.name + c.desc).toLowerCase().replace(/\s+/g, '').includes(q))
+          .map(c => courseItemHtml(c.name, `(인기 · PAR ${c.par} · ${c.diff})`, cur === c.name));
+        const hits = db.courses.filter(c => c.searchText.includes(q)).slice(0, 100)
+          .map(c => courseItemHtml(c.name, courseSubText(c, true), cur === c.name));
+        items = pop.concat(hits);
+      } else if (!d.courseSido || d.courseSido === 'POP') {
+        items = SCREEN_COURSES.map(c => courseItemHtml(c.name, `(PAR ${c.par} · ${c.diff})`, cur === c.name));
+      } else {
+        const sgg = d.courseSgg || 'ALL';
+        items = db.courses.filter(c => c.sido === d.courseSido && (sgg === 'ALL' || c.sgg === sgg))
+          .map(c => courseItemHtml(c.name, courseSubText(c, false), cur === c.name));
+      }
+      return items.length ? items.join('') : `<div class="py-4 text-center text-xs text-slate-400">검색된 골프장이 없습니다.</div>`;
+    }
+    function bindCourseListPicks(panel, container) {
+      panel.querySelectorAll('[data-pick-course]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.createDraft.course = btn.getAttribute('data-pick-course');
+          saveState();
+          fillCoursePanel(container);
+        });
+      });
+    }
+    function fillCoursePanel(container) {
+      const panel = container.querySelector('#draft-course-panel');
+      if (!panel) return;
+      if (!courseDb) {
+        loadCourseDb().then(() => { if (courseDb) fillCoursePanel(container); });
+      }
+      const db = courseDb || { sidos: [], courses: [] };
+      const d = state.createDraft;
+      const selSido = d.courseSido && (d.courseSido === 'POP' || db.sidos.includes(d.courseSido)) ? d.courseSido : 'POP';
+      const selSgg = d.courseSgg || 'ALL';
+      const sidoCls = (active) => `w-full text-center leading-tight px-0.5 py-1 rounded-xl text-xs font-extrabold tracking-tight transition ${
+        active ? 'bg-skyacc-500 text-white shadow-sm' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
+      const chipCls = (active) => `w-full text-center truncate px-1 py-1.5 rounded-lg text-[11px] font-bold transition ${
+        active ? 'bg-skyacc-500 text-white' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
+      const cnt = (n, active) => n ? ` <span class="${active ? 'text-white/80' : 'text-skyacc-500'} font-extrabold">${n}</span>` : '';
+      const sidoCourses = selSido === 'POP' ? [] : db.courses.filter(c => c.sido === selSido);
+      const sggs = [...new Set(sidoCourses.map(c => c.sgg).filter(Boolean))];
+      const searching = !!String(d.courseSearch || '').trim();
+      const prevList = panel.querySelector('#draft-course-list');
+      const prevScroll = prevList ? prevList.scrollTop : 0;
+      panel.innerHTML = `
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <label class="text-xs font-bold text-navy-900">골프장 선택</label>
+            <button id="draft-course-onsite" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+              d.course === '현장 협의'
+                ? 'bg-navy-900 text-white shadow-2xs'
+                : 'bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50'
+            }">
+              현장 협의
+            </button>
+          </div>
+          <div class="text-[11px] font-bold text-skyacc-500 truncate">선택됨: ${escapeHTML(d.course || '미지정')}</div>
+        </div>
+        <input id="draft-course-search" type="text" value="${escapeHTML(d.courseSearch || '')}" placeholder="골프장 이름·지역 검색 (전국)" class="w-full rounded-xl border border-navy-100 bg-white px-2.5 py-1.5 text-xs font-medium text-navy-900" />
+        <div id="draft-course-areas" class="space-y-2 ${searching ? 'hidden' : ''}">
+          <div class="grid grid-cols-5 gap-1.5">
+            <button type="button" data-course-sido="POP" class="${sidoCls(selSido === 'POP')}"><span class="block">인기</span><span class="block text-[10px] font-bold ${selSido === 'POP' ? 'text-white/80' : 'text-skyacc-500'}">${SCREEN_COURSES.length}</span></button>
+            ${db.sidos.map(sd => `<button type="button" data-course-sido="${escapeHTML(sd)}" title="${escapeHTML(sd)}" class="${sidoCls(selSido === sd)}"><span class="block truncate">${escapeHTML(((SIDO_META[sd] || {}).short || sd).replace('전남·광주', '광주전남'))}</span><span class="block text-[10px] font-bold ${selSido === sd ? 'text-white/80' : 'text-skyacc-500'}">${db.courses.filter(c => c.sido === sd).length}</span></button>`).join('')}
+          </div>
+          ${selSido !== 'POP' && sggs.length > 1 ? `
+            <div class="bg-white/70 rounded-xl p-2 border border-navy-100">
+              <div class="text-xs font-extrabold text-navy-900 mb-1.5 px-0.5">${escapeHTML(selSido)} 시·군·구</div>
+              <div class="grid grid-cols-4 gap-1.5 max-h-32 overflow-y-auto pr-0.5">
+                <button type="button" data-course-sgg="ALL" class="${chipCls(selSgg === 'ALL')}">전체${cnt(sidoCourses.length, selSgg === 'ALL')}</button>
+                ${sggs.map(g => `<button type="button" data-course-sgg="${escapeHTML(g)}" class="${chipCls(selSgg === g)}">${escapeHTML(g)}${cnt(sidoCourses.filter(c => c.sgg === g).length, selSgg === g)}</button>`).join('')}
+              </div>
+            </div>` : ''}
+        </div>
+        <div id="draft-course-list" class="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+          ${!courseDb && selSido !== 'POP' ? `<div class="py-4 text-center text-xs text-slate-400">골프장 목록을 불러오는 중...</div>` : courseListHtml(db, { ...d, courseSido: selSido, courseSgg: selSgg })}
+        </div>`;
+      const listEl = panel.querySelector('#draft-course-list');
+      if (listEl && prevScroll) listEl.scrollTop = prevScroll;
+
+      panel.querySelector('#draft-course-onsite').addEventListener('click', () => {
+        state.createDraft.course = '현장 협의';
+        saveState();
+        fillCoursePanel(container);
+        showToast('골프장이 현장 협의로 설정되었습니다.');
+      });
+      panel.querySelectorAll('[data-course-sido]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.createDraft.courseSido = btn.getAttribute('data-course-sido');
+          state.createDraft.courseSgg = 'ALL';
+          saveState();
+          const l = panel.querySelector('#draft-course-list');
+          if (l) l.scrollTop = 0;
+          fillCoursePanel(container);
+        });
+      });
+      panel.querySelectorAll('[data-course-sgg]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.createDraft.courseSgg = btn.getAttribute('data-course-sgg');
+          saveState();
+          const l = panel.querySelector('#draft-course-list');
+          if (l) l.scrollTop = 0;
+          fillCoursePanel(container);
+        });
+      });
+      const searchInput = panel.querySelector('#draft-course-search');
+      searchInput.addEventListener('input', (e) => {
+        state.createDraft.courseSearch = e.target.value;
+        saveState();
+        const areas = panel.querySelector('#draft-course-areas');
+        if (areas) areas.classList.toggle('hidden', !!e.target.value.trim());
+        const l = panel.querySelector('#draft-course-list');
+        if (l) {
+          l.innerHTML = courseListHtml(db, { ...state.createDraft, courseSido: selSido, courseSgg: selSgg });
+          l.scrollTop = 0;
+          bindCourseListPicks(panel, container);
+        }
+      });
+      bindCourseListPicks(panel, container);
     }
 
     // ===== 최근 방 만들기에 선택한 매장 (서로 다른 5곳, 이 기기에 저장) =====
@@ -4041,12 +4206,6 @@
       }
 
       const d = state.createDraft;
-      const filteredCourses = SCREEN_COURSES.filter(c => {
-        const matchGroup = !d.courseRegion || d.courseRegion === 'ALL' || c.regionGroup === d.courseRegion;
-        const q = (d.courseSearch || '').trim().toLowerCase();
-        const matchQuery = !q || c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q);
-        return matchGroup && matchQuery;
-      });
 
       container.innerHTML = `
         <div class="space-y-4">
@@ -4152,44 +4311,7 @@
               </a>
             </div>
 
-            <div class="bg-navy-50/70 rounded-2xl p-3 border border-navy-100 space-y-2">
-              <div class="space-y-1">
-                <div class="flex items-center gap-2">
-                  <label class="text-xs font-bold text-navy-900">골프장 선택</label>
-                  <button id="draft-course-onsite" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                    d.course === '현장 협의'
-                      ? 'bg-navy-900 text-white shadow-2xs'
-                      : 'bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50'
-                  }">
-                    현장 협의
-                  </button>
-                </div>
-                <div class="text-[11px] font-bold text-skyacc-500 truncate">선택됨: ${escapeHTML(d.course || '미지정')}</div>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <select id="draft-course-region" class="rounded-xl border border-navy-100 bg-white px-2.5 py-1.5 text-xs font-semibold text-navy-900">
-                  <option value="ALL">전체</option>
-                  <option value="수도권" ${d.courseRegion === '수도권' ? 'selected' : ''}>수도권</option>
-                  <option value="강원권" ${d.courseRegion === '강원권' ? 'selected' : ''}>강원권</option>
-                  <option value="충청권" ${d.courseRegion === '충청권' ? 'selected' : ''}>충청권</option>
-                  <option value="전라권" ${d.courseRegion === '전라권' ? 'selected' : ''}>전라권</option>
-                  <option value="경상권" ${d.courseRegion === '경상권' ? 'selected' : ''}>경상권</option>
-                  <option value="제주권" ${d.courseRegion === '제주권' ? 'selected' : ''}>제주권</option>
-                </select>
-                <input id="draft-course-search" type="text" value="${escapeHTML(d.courseSearch)}" placeholder="CC 코스 검색..." class="rounded-xl border border-navy-100 bg-white px-2.5 py-1.5 text-xs font-medium text-navy-900" />
-              </div>
-
-              <div id="draft-course-list" class="max-h-28 overflow-y-auto space-y-1 pr-0.5">
-                ${filteredCourses.map(c => `
-                  <button type="button" data-pick-course="${escapeHTML(c.name)}" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs flex items-center justify-between transition ${
-                    d.course === c.name ? 'bg-navy-900 text-white font-bold' : 'bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50'
-                  }">
-                    <span class="truncate">${escapeHTML(c.name)} <span class="text-[10px] opacity-75">(PAR ${c.par} · ${c.diff})</span></span>
-                    <span class="text-[10px] shrink-0 ml-1">${d.course === c.name ? '선택됨' : '선택'}</span>
-                  </button>
-                `).join('')}
-              </div>
-            </div>
+            <div id="draft-course-panel" class="bg-navy-50/70 rounded-2xl p-3 border border-navy-100 space-y-2"></div>
 
             <div class="grid grid-cols-2 gap-2.5">
               <div>
@@ -4417,69 +4539,7 @@
         });
       }
 
-      const onsiteBtn = container.querySelector('#draft-course-onsite');
-      if (onsiteBtn) {
-        onsiteBtn.addEventListener('click', () => {
-          state.createDraft.course = '현장 협의';
-          saveState();
-          renderCreateView(container);
-          showToast('골프장이 현장 협의로 설정되었습니다.');
-        });
-      }
-
-      const courseRegionSelect = container.querySelector('#draft-course-region');
-      if (courseRegionSelect) {
-        courseRegionSelect.addEventListener('change', (e) => {
-          state.createDraft.courseRegion = e.target.value;
-          saveState();
-          renderCreateView(container);
-        });
-      }
-
-      const courseSearchInput = container.querySelector('#draft-course-search');
-      if (courseSearchInput) {
-        courseSearchInput.addEventListener('input', (e) => {
-          const val = e.target.value;
-          state.createDraft.courseSearch = val;
-          saveState();
-
-          const listEl = container.querySelector('#draft-course-list');
-          if (listEl) {
-            const grp = state.createDraft.courseRegion || 'ALL';
-            const q = val.trim().toLowerCase();
-            const matches = SCREEN_COURSES.filter(c => {
-              const matchGroup = grp === 'ALL' || c.regionGroup === grp;
-              const matchQuery = !q || c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q);
-              return matchGroup && matchQuery;
-            });
-            listEl.innerHTML = matches.length
-              ? matches.map(c => `
-                  <button type="button" data-pick-course="${escapeHTML(c.name)}" class="w-full text-left px-2.5 py-1.5 rounded-xl text-xs flex items-center justify-between transition ${
-                    state.createDraft.course === c.name ? 'bg-navy-900 text-white font-bold' : 'bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50'
-                  }">
-                    <span class="truncate">${escapeHTML(c.name)} <span class="text-[10px] opacity-75">(PAR ${c.par} · ${c.diff})</span></span>
-                    <span class="text-[10px] shrink-0 ml-1">${state.createDraft.course === c.name ? '선택됨' : '선택'}</span>
-                  </button>
-                `).join('')
-              : `<div class="py-4 text-center text-xs text-slate-400">검색된 골프장이 없습니다.</div>`;
-            listEl.querySelectorAll('[data-pick-course]').forEach(btn => {
-              btn.addEventListener('click', () => {
-                state.createDraft.course = btn.getAttribute('data-pick-course');
-                saveState();
-                renderCreateView(container);
-              });
-            });
-          }
-        });
-      }
-
-      container.querySelectorAll('[data-pick-course]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          state.createDraft.course = btn.getAttribute('data-pick-course');
-          saveState();
-          renderCreateView(container);
-        });
-      });
+      fillCoursePanel(container);
 
       container.querySelector('#draft-total-spots').addEventListener('change', (e) => {
         const tot = Number(e.target.value);
