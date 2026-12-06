@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-c';
+    const APP_VERSION = '2026.12.06-d';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -2534,7 +2534,7 @@
       if (!db) return `<div class="py-3 text-center text-[11px] text-slate-400">지역 목록을 불러오는 중…</div>`;
       const f = state.filters;
       const selSido = f.areaSido || 'ALL', selSgg = f.areaSgg || 'ALL', selGu = f.areaGu || 'ALL';
-      const chipCls = (active) => `w-full text-center truncate px-1.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
+      const chipCls = (active) => `w-full text-center truncate px-1.5 py-2 rounded-lg text-xs font-bold transition ${
         active ? 'bg-skyacc-500 text-white' : 'bg-white text-navy-800 border border-navy-100 hover:bg-skyacc-100/50'}`;
       const cnt = (n, active) => n ? ` <span class="${active ? 'text-white/80' : 'text-skyacc-500'} font-extrabold">${n}</span>` : '';
       const locs = baseRooms.map(roomLocation);
@@ -2562,7 +2562,7 @@
       const gus = selSgg === 'ALL' ? [] : [...new Set(sidoStores.filter(s => s.sgg === selSgg).map(s => s.gu).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
       return `
         <div>
-          <div class="text-[11px] font-extrabold text-navy-900 mb-1 px-0.5">① 시·도</div>
+          <div class="text-sm font-extrabold text-navy-900 mb-1 px-0.5">① 시·도</div>
           <div class="grid grid-cols-4 gap-1.5">
             <button type="button" data-area-sido="ALL" class="${chipCls(selSido === 'ALL')}">전국${cnt(baseRooms.length, selSido === 'ALL')}</button>
             ${db.sidos.map(s => `<button type="button" data-area-sido="${escapeHTML(s)}" title="${escapeHTML(s)}" class="${chipCls(selSido === s)}">${escapeHTML((SIDO_META[s] || {}).short || s)}${cnt(countRooms(l => l.sido === s), selSido === s)}</button>`).join('')}
@@ -2570,7 +2570,7 @@
         </div>
         ${selSido !== 'ALL' ? `
           <div class="bg-navy-50/80 rounded-2xl p-2.5 border border-navy-100">
-            <div class="text-[11px] font-extrabold text-navy-900 mb-1.5 px-0.5">② ${escapeHTML(selSido)} 시·군·구</div>
+            <div class="text-sm font-extrabold text-navy-900 mb-1.5 px-0.5">② ${escapeHTML(selSido)} 시·군·구</div>
             <div class="grid grid-cols-3 gap-1.5 max-h-32 overflow-y-auto pr-0.5">
               <button type="button" data-area-sgg="ALL" class="${chipCls(selSgg === 'ALL')}">전체</button>
               ${sggs.map(g => `<button type="button" data-area-sgg="${escapeHTML(g)}" class="${chipCls(selSgg === g)}">${escapeHTML(g)}${cnt(countRooms(l => l.sido === selSido && l.sgg === g), selSgg === g)}</button>`).join('')}
@@ -2578,7 +2578,7 @@
           </div>` : ''}
         ${selSgg !== 'ALL' && gus.length ? `
           <div class="bg-skyacc-100/30 rounded-2xl p-2.5 border border-navy-100">
-            <div class="text-[11px] font-extrabold text-navy-900 mb-1.5 px-0.5">③ ${escapeHTML(selSgg)} 구</div>
+            <div class="text-sm font-extrabold text-navy-900 mb-1.5 px-0.5">③ ${escapeHTML(selSgg)} 구</div>
             <div class="grid grid-cols-3 gap-1.5">
               <button type="button" data-area-gu="ALL" class="${chipCls(selGu === 'ALL')}">전체</button>
               ${gus.map(g => `<button type="button" data-area-gu="${escapeHTML(g)}" class="${chipCls(selGu === g)}">${escapeHTML(g)}${cnt(countRooms(l => l.sido === selSido && l.sgg === selSgg && l.gu === g), selGu === g)}</button>`).join('')}
@@ -2698,16 +2698,16 @@
             <div class="grid grid-cols-1 gap-2">
               <div id="region-search-box" ${mode !== 'region' ? 'hidden' : ''} class="space-y-2">
                 <div class="flex items-center justify-between px-0.5">
-                  <span class="text-[11px] font-extrabold text-navy-900">지역으로 찾기</span>
+                  <span class="text-base font-extrabold text-navy-900">지역으로 찾기</span>
                   ${areaFilterLabel() || state.filters.region !== 'ALL'
-                    ? `<button type="button" id="region-search-clear" class="px-2 py-0.5 rounded-full bg-skyacc-500 text-white text-[10px] font-bold">${escapeHTML(areaFilterLabel() || state.filters.region)} ✕</button>`
-                    : `<span class="text-[10px] text-slate-400">전국</span>`}
+                    ? `<button type="button" id="region-search-clear" class="px-2.5 py-1 rounded-full bg-skyacc-500 text-white text-xs font-bold">${escapeHTML(areaFilterLabel() || state.filters.region)} ✕</button>`
+                    : `<span class="text-xs text-slate-400">전국</span>`}
                 </div>
-                <input id="filter-region-search" type="search" autocomplete="off" placeholder="시·군·구 이름 검색 (예: 강남, 수원, 해운대)" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+                <input id="filter-region-search" type="search" autocomplete="off" placeholder="시·군·구 이름 검색 (예: 강남, 수원, 해운대)" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-3 py-2.5 text-sm font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500" />
                 <div id="region-pick-list" class="space-y-2"></div>
               </div>
 
-              <div class="grid grid-cols-2 gap-2" ${mode === 'region' ? 'hidden' : ''}>
+              <div class="${mode === 'region' ? 'hidden' : 'grid'} grid-cols-2 gap-2">
                 <select id="filter-brand" class="w-full rounded-xl border border-navy-100 bg-navy-50/50 px-2.5 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500">
                   <option value="ALL">스크린 브랜드 전체</option>
                   ${BRANDS.map(b => `<option value="${escapeHTML(b)}" ${state.filters.brand === b ? 'selected' : ''}>${escapeHTML(b)}</option>`).join('')}
