@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-n';
+    const APP_VERSION = '2026.12.06-o';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -2354,6 +2354,222 @@
       }
     }
 
+    // ===== 방 만들기 '지도에서 검색': 오픈스트리트맵에 내 현재 위치 주변 스크린골프 매장 =====
+    // 앱의 전국 매장 목록(stores-kr.json) + 좌표(store-coords.json) 기준. 핀이나 목록에서 골라 방 매장으로 넣음.
+    const NEARBY_STORE_RADII = [1, 3, 5, 10];
+    let nearbyStoreRadius = 1;
+    let pickMap = null;
+    function openNearbyStoreMapModal(onPickStore) {
+      let selectedId = null;
+      let locating = false;
+      let locFailed = false;
+      const LIST_LIMIT = 60;
+
+      openModal(`
+        <div class="p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="min-w-0">
+              <span class="text-[10px] font-extrabold text-skyacc-500 tracking-wider">오픈스트리트맵</span>
+              <h3 class="text-base font-extrabold text-navy-900">내 주변 스크린골프 매장</h3>
+            </div>
+            <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <div id="nearby-radius" class="grid grid-cols-4 gap-1.5 flex-1"></div>
+            <button id="nearby-relocate-btn" type="button" title="내 위치 다시 찾기" class="px-2.5 py-1.5 rounded-lg bg-navy-900 text-white text-[11px] font-bold flex items-center gap-1 shrink-0">${svgIcon('crosshair', 'w-3.5 h-3.5 text-skyacc-400')}<span>내 위치</span></button>
+          </div>
+          <div class="relative" style="isolation:isolate;z-index:0">
+            <div id="nearby-store-map" class="w-full h-64 rounded-2xl border border-navy-200 overflow-hidden bg-navy-50 z-0"></div>
+            <div id="nearby-store-map-msg" class="absolute inset-0 flex items-center justify-center text-xs text-slate-500 pointer-events-none text-center px-6">지도를 불러오는 중…</div>
+          </div>
+          <div id="nearby-store-head" class="px-0.5"></div>
+          <div id="nearby-store-list" class="space-y-1.5"></div>
+        </div>`);
+
+      const panel = document.getElementById('modal-panel');
+      const q = (sel) => panel.querySelector(sel);
+      const alive = () => { const el = q('#nearby-store-map'); return el && el.isConnected; };
+      let markerLayer = null;
+      let circleLayer = null;
+      let meLayer = null;
+
+      const nearbyStores = () => {
+        if (!myLocation || !storeDb || !storeCoords) return [];
+        const out = [];
+        storeDb.stores.forEach(s => {
+          const c = storeCoords[String(s.id).replace(/^kr-/, '')];
+          if (!c) return;
+          const km = distanceKm(myLocation.lat, myLocation.lng, c[0], c[1]);
+          if (km <= nearbyStoreRadius) out.push({ s, km, lat: c[0], lng: c[1] });
+        });
+        return out.sort((a, b) => a.km - b.km);
+      };
+
+      const pick = (id) => {
+        const chosen = storeDb && storeDb.stores.find(s => s.id === id);
+        if (!chosen) return;
+        closeModal();
+        if (pickMap) { try { pickMap.remove(); } catch (e) { /* 무시 */ } pickMap = null; }
+        if (typeof onPickStore === 'function') onPickStore(chosen);
+      };
+
+      const drawRadius = () => {
+        const box = q('#nearby-radius');
+        if (!box) return;
+        box.innerHTML = NEARBY_STORE_RADII.map(r => `<button type="button" data-nearby-radius="${r}" class="py-1.5 rounded-lg text-[11px] font-bold transition ${
+          r === nearbyStoreRadius ? 'bg-skyacc-500 text-white' : 'bg-white text-navy-800 border border-navy-100'}">${r}km</button>`).join('');
+        box.querySelectorAll('[data-nearby-radius]').forEach(b => b.addEventListener('click', () => {
+          nearbyStoreRadius = Number(b.getAttribute('data-nearby-radius'));
+          selectedId = null;
+          drawRadius();
+          refresh(true);
+        }));
+      };
+
+      const drawList = (items) => {
+        const head = q('#nearby-store-head');
+        const listEl = q('#nearby-store-list');
+        if (!head || !listEl) return;
+        if (!myLocation) {
+          head.innerHTML = '';
+          listEl.innerHTML = `
+            <div class="py-6 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100 leading-relaxed">
+              ${locating ? '내 현재 위치를 확인하고 있어요…' : (locFailed ? '현재 위치를 확인하지 못했어요.<br/>위 <b>내 위치</b> 버튼을 눌러 다시 시도해 주세요.' : '')}
+            </div>`;
+          return;
+        }
+        if (!storeDb || !storeCoords) {
+          head.innerHTML = '';
+          listEl.innerHTML = `<div class="py-6 text-center text-xs text-slate-500">매장 목록을 불러오는 중…</div>`;
+          return;
+        }
+        const shown = items.slice(0, LIST_LIMIT);
+        head.innerHTML = `
+          <div class="text-[11px] font-bold text-slate-500">📍 내 위치 <b class="text-navy-900">${nearbyStoreRadius}km</b> 이내 · <span class="text-skyacc-500 font-extrabold">${items.length.toLocaleString()}</span>곳 · 가까운 순</div>`;
+        listEl.innerHTML = shown.length ? shown.map(({ s, km }) => `
+          <div data-nearby-row="${escapeHTML(s.id)}" class="w-full p-3 rounded-2xl border transition flex items-start justify-between gap-2 ${
+            s.id === selectedId ? 'border-skyacc-500 bg-skyacc-100/40' : 'border-navy-100 bg-white'}">
+            <button type="button" data-nearby-focus="${escapeHTML(s.id)}" class="min-w-0 flex-1 text-left">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-[11px] font-extrabold text-skyacc-500">📍 ${kmLabel(km)}</span>
+                ${s.brand ? `<span class="px-2 py-0.5 rounded-md bg-skyacc-100 text-navy-900 text-[10px] font-bold">${escapeHTML(s.brand)}</span>` : ''}
+              </div>
+              <div class="text-xs font-extrabold text-navy-950 mt-0.5 truncate">${escapeHTML(s.name)}</div>
+              <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(s.address)}</div>
+              ${s.phone ? `<div class="text-[11px] font-bold text-navy-800 mt-0.5">☎ ${escapeHTML(s.phone)}</div>` : ''}
+            </button>
+            <button type="button" data-nearby-pick="${escapeHTML(s.id)}" class="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[10px] font-bold shrink-0 mt-1">선택</button>
+          </div>`).join('') + (items.length > shown.length ? `
+          <div class="py-2.5 text-center text-[11px] text-slate-500">가까운 ${shown.length}곳만 보여 드려요. 반경을 줄이면 더 정확해요.</div>` : '') : `
+          <div class="py-6 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100 leading-relaxed">
+            내 위치 ${nearbyStoreRadius}km 이내에 등록된 매장이 없어요.<br/>반경을 넓히거나 '전국 스크린골프 매장 검색'을 이용해 주세요.
+          </div>`;
+        listEl.querySelectorAll('[data-nearby-pick]').forEach(b => b.addEventListener('click', () => pick(b.getAttribute('data-nearby-pick'))));
+        listEl.querySelectorAll('[data-nearby-focus]').forEach(b => b.addEventListener('click', () => {
+          const id = b.getAttribute('data-nearby-focus');
+          selectedId = id;
+          const it = items.find(x => x.s.id === id);
+          drawList(items);
+          drawMarkers(items);
+          if (it && pickMap) pickMap.setView([it.lat, it.lng], Math.max(pickMap.getZoom(), 15));
+          const mapEl = q('#nearby-store-map');
+          if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }));
+      };
+
+      const pinHtml = (s, active) => `<div style="position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;width:max-content" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold shadow-md border ${
+        active ? 'bg-skyacc-500 text-white border-white' : 'bg-navy-900 text-white border-skyacc-400/50'}">${escapeHTML(String(s.name).replace(/\s+/g, ' ').slice(0, active ? 14 : 7))}</div>`;
+
+      const drawMarkers = (items) => {
+        if (!pickMap || !window.L) return;
+        if (markerLayer) markerLayer.clearLayers(); else markerLayer = L.layerGroup().addTo(pickMap);
+        items.slice(0, 300).forEach(({ s, lat, lng, km }, idx) => {
+          const active = s.id === selectedId;
+          // 매장이 많은 곳에서도 보이게: 가까운 5곳·고른 매장만 이름표, 나머지는 점
+          const m = (active || idx < 5)
+            ? L.marker([lat, lng], {
+              icon: L.divIcon({ className: '', html: pinHtml(s, active), iconSize: [1, 1] }),
+              zIndexOffset: active ? 1000 : 500
+            })
+            : L.circleMarker([lat, lng], { radius: 6, color: '#ffffff', weight: 2, fillColor: '#142B59', fillOpacity: 0.9 })
+              .bindTooltip(escapeHTML(s.name), { direction: 'top', offset: [0, -4] });
+          m.on('click', () => {
+            selectedId = s.id;
+            drawList(items);
+            drawMarkers(items);
+            const row = q(`[data-nearby-row="${CSS.escape(s.id)}"]`);
+            if (row) row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+          if (active) {
+            const pop = document.createElement('div');
+            pop.innerHTML = `<div style="font-size:12px;font-weight:800;color:#0b1b3f">${escapeHTML(s.name)}</div><div style="font-size:11px;color:#64748b;margin:2px 0 6px">약 ${kmLabel(km)}</div><button type="button" style="background:#142B59;color:#fff;border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700">이 매장 선택</button>`;
+            pop.querySelector('button').addEventListener('click', () => pick(s.id));
+            m.bindPopup(pop, { offset: [0, -18], closeButton: false });
+            setTimeout(() => { try { m.openPopup(); } catch (e) { /* 무시 */ } }, 0);
+          }
+          markerLayer.addLayer(m);
+        });
+      };
+
+      const refresh = (fit) => {
+        if (!alive()) return;
+        const items = nearbyStores();
+        drawList(items);
+        if (!pickMap || !window.L) return;
+        if (circleLayer) { pickMap.removeLayer(circleLayer); circleLayer = null; }
+        if (meLayer) { pickMap.removeLayer(meLayer); meLayer = null; }
+        if (myLocation) {
+          const c = [myLocation.lat, myLocation.lng];
+          circleLayer = L.circle(c, { radius: nearbyStoreRadius * 1000, color: '#5E8BE6', weight: 1, fillOpacity: 0.05, interactive: false }).addTo(pickMap);
+          meLayer = L.circleMarker(c, { radius: 8, color: '#ffffff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(pickMap).bindTooltip('내 위치');
+          if (fit) pickMap.fitBounds(circleLayer.getBounds(), { padding: [8, 8] });
+        }
+        drawMarkers(items);
+        const msg = q('#nearby-store-map-msg');
+        if (msg) {
+          if (myLocation) msg.remove();
+          else msg.textContent = locating ? '내 현재 위치를 확인하고 있어요…' : (locFailed ? '현재 위치를 확인하지 못했어요.' : '');
+        }
+      };
+
+      const locate = () => {
+        if (locating) return;
+        locating = true; locFailed = false;
+        refresh(false);
+        requestMyLocation((ok) => {
+          locating = false;
+          locFailed = !ok;
+          selectedId = null;
+          refresh(true);
+        });
+      };
+
+      drawRadius();
+      drawList([]);
+      q('#nearby-relocate-btn').addEventListener('click', locate);
+
+      Promise.all([loadLeaflet(), loadStoreDb(), loadStoreCoords()]).then(([L]) => {
+        if (!alive()) return;
+        if (pickMap) { try { pickMap.remove(); } catch (e) { /* 무시 */ } pickMap = null; }
+        markerLayer = null; circleLayer = null; meLayer = null;
+        const center = myLocation ? [myLocation.lat, myLocation.lng] : [37.5665, 126.9780];
+        pickMap = L.map(q('#nearby-store-map'), { zoomControl: true, attributionControl: true }).setView(center, 14);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+        }).addTo(pickMap);
+        pickMap.on('click', () => { if (selectedId) { selectedId = null; refresh(false); } });
+        setTimeout(() => { try { pickMap.invalidateSize(); refresh(true); } catch (e) { /* 무시 */ } }, 150);
+        refresh(true);
+      }).catch(() => {
+        const msg = q('#nearby-store-map-msg');
+        if (msg) msg.textContent = '지도를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.';
+      });
+
+      // 이미 위치를 알면 바로, 아니면 위치부터 확인
+      if (!myLocation) locate();
+    }
+
     function closeModal() {
       const backdrop = document.getElementById('modal-backdrop');
       const panel = document.getElementById('modal-panel');
@@ -4313,16 +4529,14 @@
                 placeholder="목록에 없는 매장은 직접 입력"
                 class="w-full rounded-xl border border-navy-100 bg-white px-3 py-2 text-xs font-semibold text-navy-900 focus:outline-none focus:border-skyacc-500"
               />
-              <a
-                id="draft-naver-map-link"
-                href="https://map.naver.com/p/search/${encodeURIComponent(d.venueName || ((d.region || '') + ' 스크린골프'))}"
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                id="draft-near-map-btn"
+                type="button"
                 style="background-image: linear-gradient(90deg, #ef4444, #f97316, #eab308, #22c55e, #3b82f6, #6366f1, #a855f7); " class="flex items-center justify-between gap-2 w-full rounded-xl hover:brightness-110 text-black px-3.5 py-2.5 text-xs font-extrabold transition"
               >
                 <span class="flex items-center gap-1.5"><svg viewBox="0 0 24 24" class="w-5 h-5 shrink-0" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" aria-hidden="true"><polygon points="6.2,5.1 15,2.9 18.1,10.3 20.2,14.9 20.2,17.2 19.2,19 15.5,20 11.4,20.9 7.2,22.3 4.6,21.8 4.6,18.6 5.1,15.8 6.2,13.1 3.6,11.2 6.2,9.4 4.6,7.1"/></svg><span>지도에서 검색</span></span>
-                <span class="text-[11px] font-bold opacity-90">새 창 열기 →</span>
-              </a>
+                <span class="text-[11px] font-bold opacity-90">내 주변 매장 →</span>
+              </button>
             </div>
 
             <div id="draft-course-panel" class="bg-navy-50/70 rounded-2xl p-3 border border-navy-100 space-y-2"></div>
@@ -4496,11 +4710,6 @@
             const pickLabel = container.querySelector('#draft-open-store-picker-btn span');
             if (pickLabel) pickLabel.textContent = '전국 스크린골프 매장 검색';
           }
-          const naverLink = container.querySelector('#draft-naver-map-link');
-          if (naverLink) {
-            const q = e.target.value.trim() || ((state.createDraft.region || '') + ' 스크린골프');
-            naverLink.href = 'https://map.naver.com/p/search/' + encodeURIComponent(q);
-          }
         });
       }
 
@@ -4536,21 +4745,22 @@
 
       const openStorePickerBtn = container.querySelector('#draft-open-store-picker-btn');
       if (openStorePickerBtn) {
-        openStorePickerBtn.addEventListener('click', () => {
-          openStorePickerModal((chosenStore) => {
-            state.createDraft.venueName = chosenStore.name;
-            state.createDraft.venueId = chosenStore.id;
-            state.createDraft.venueAddress = chosenStore.address || '';
-            state.createDraft.venuePhone = chosenStore.phone || '';
-            if (chosenStore.region) state.createDraft.region = chosenStore.region;
-            if (chosenStore.brand && BRANDS.includes(chosenStore.brand)) {
-              state.createDraft.brand = chosenStore.brand;
-            }
-            saveState();
-            renderCreateView(container);
-            showToast(`'${chosenStore.name}' 매장이 선택되었습니다.`, 'success');
-          });
-        });
+        openStorePickerBtn.addEventListener('click', () => openStorePickerModal(applyPickedStore));
+      }
+      const nearMapBtn = container.querySelector('#draft-near-map-btn');
+      if (nearMapBtn) nearMapBtn.addEventListener('click', () => openNearbyStoreMapModal(applyPickedStore));
+      function applyPickedStore(chosenStore) {
+        state.createDraft.venueName = chosenStore.name;
+        state.createDraft.venueId = chosenStore.id;
+        state.createDraft.venueAddress = chosenStore.address || '';
+        state.createDraft.venuePhone = chosenStore.phone || '';
+        if (chosenStore.region) state.createDraft.region = chosenStore.region;
+        if (chosenStore.brand && BRANDS.includes(chosenStore.brand)) {
+          state.createDraft.brand = chosenStore.brand;
+        }
+        saveState();
+        renderCreateView(container);
+        showToast(`'${chosenStore.name}' 매장이 선택되었습니다.`, 'success');
       }
 
       fillCoursePanel(container);
