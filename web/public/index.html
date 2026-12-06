@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-k';
+    const APP_VERSION = '2026.12.06-l';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -3063,6 +3063,41 @@
       return best;
     }
 
+    // 매장 좌표 (공공데이터 골프연습장업 좌표 → store-coords.json, { 매장id: [위도, 경도] })
+    const NEARBY_KM = 10;
+    let storeCoords = null;
+    let storeCoordsPromise = null;
+    function loadStoreCoords() {
+      if (storeCoords) return Promise.resolve(storeCoords);
+      if (storeCoordsPromise) return storeCoordsPromise;
+      storeCoordsPromise = fetch('store-coords.json', { cache: 'no-cache' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => { storeCoords = (data && data.coords) || {}; return storeCoords; })
+        .catch(() => { storeCoordsPromise = null; return {}; });
+      return storeCoordsPromise;
+    }
+    function roomLatLng(room) {
+      if (!storeCoords) return null;
+      const st = findRoomStore(room);
+      const id = st ? String(st.id).replace(/^kr-/, '') : (room.venueId ? String(room.venueId).replace(/^kr-/, '') : '');
+      const c = id && storeCoords[id];
+      return c ? { lat: c[0], lng: c[1] } : null;
+    }
+    // 내 위치에서 NEARBY_KM 안에 있는 매장의 티업 전 조인방 (가까운 순)
+    function getNearbyRooms(loc) {
+      const out = [];
+      let unknown = 0;
+      state.rooms.forEach(r => {
+        if (!r || getRoomStatus(r).isPast) return;
+        const p = roomLatLng(r);
+        if (!p) { unknown += 1; return; }
+        const km = distanceKm(loc.lat, loc.lng, p.lat, p.lng);
+        if (km <= NEARBY_KM) out.push({ room: r, km });
+      });
+      out.sort((a, b) => a.km - b.km || new Date(a.room.teeISO) - new Date(b.room.teeISO));
+      return { list: out, unknown };
+    }
+
     function renderMapView(container) {
       const directory = getAllScreenStoreDirectory();
       const myGu = myLocation ? myLocation.gu : null;
@@ -3070,6 +3105,12 @@
         ? directory.filter(v => v.region === myGu).slice(0, 10)
         : directory.slice(0, 10);
       const selectedVenue = mapVenues.find(v => v.id === state.filters.selectedVenueId) || null;
+      if (myLocation && (!storeDb || !storeCoords)) {
+        Promise.all([loadStoreDb(), loadStoreCoords()]).then(() => {
+          if (myLocation && state.activeTab === 'map' && container.isConnected) renderMapView(container);
+        });
+      }
+      const nearby = myLocation && storeDb && storeCoords ? getNearbyRooms(myLocation) : null;
       const venueRooms = selectedVenue
         ? getRoomsForVenue(selectedVenue)
         : state.rooms.filter(r => new Date(r.teeISO).getTime() >= Date.now() && (!myGu || r.region === myGu));
@@ -3159,17 +3200,36 @@
                   </button>
                 `
                 : `
+                  ${myLocation ? `
                   <div>
-                    <div class="text-xs font-extrabold text-navy-900">${myGu ? `${escapeHTML(myGu)} 매장의` : '전체 매장의'} 모집 중 조인방 (${venueRooms.length}개)</div>
-                    <div class="text-[11px] text-slate-500">지도에서 매장 핀을 선택하면 해당 매장 조인방만 필터링됩니다.</div>
-                  </div>
+                    <div class="text-xs font-extrabold text-navy-900">📍 내 위치 ${NEARBY_KM}km 이내 조인방 (${nearby ? nearby.list.length : '…'}개)</div>
+                    <div class="text-[11px] text-slate-500">${nearby ? `가까운 순으로 보여 드려요.${nearby.unknown ? ` 매장 위치를 모르는 방 ${nearby.unknown}개는 빠져요.` : ''}` : '매장 위치를 불러오는 중…'}</div>
+                  </div>` : `
+                  <div>
+                    <div class="text-xs font-extrabold text-navy-900">전체 매장의 모집 중 조인방 (${venueRooms.length}개)</div>
+                    <div class="text-[11px] text-slate-500">'내 현재 위치로 찾기'를 누르면 ${NEARBY_KM}km 이내 조인방만 보여 드려요.</div>
+                  </div>`}
                 `
             }
           </div>
 
           <div id="map-room-list" class="space-y-3">
             ${
-              venueRooms.length
+              !selectedVenue && myLocation
+                ? (nearby
+                  ? (nearby.list.length
+                    ? nearby.list.map(({ room, km }) => `
+                      <div class="space-y-1">
+                        <div class="px-1 text-[11px] font-extrabold text-skyacc-500">📍 약 ${km < 1 ? `${Math.round(km * 1000)}m` : `${km.toFixed(1)}km`}</div>
+                        ${renderRoomCard(room)}
+                      </div>`).join('')
+                    : `
+                    <div class="bg-white rounded-2xl border border-navy-100 p-6 text-center">
+                      <p class="text-xs font-bold text-navy-900 mb-2">내 위치 ${NEARBY_KM}km 이내에 개설된 조인방이 없습니다.</p>
+                      <button id="map-empty-create-btn" type="button" class="px-3.5 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">첫 조인방 개설하기</button>
+                    </div>`)
+                  : `<div class="bg-white rounded-2xl border border-navy-100 p-6 text-center text-xs text-slate-500">주변 조인방을 찾는 중…</div>`)
+              : venueRooms.length
                 ? venueRooms.map(r => renderRoomCard(r)).join('')
                 : `
                   <div class="bg-white rounded-2xl border border-navy-100 p-6 text-center">
@@ -3234,9 +3294,7 @@
             state.filters.selectedVenueId = null;
             saveState();
             renderMapView(container);
-            showToast(myLocation.inSeoul
-              ? `현재 위치는 서울 ${nearest.gu} 부근입니다.`
-              : `현재 위치가 서울 밖이라 가장 가까운 ${nearest.gu} 기준으로 보여드려요.`, 'success');
+            showToast(`내 위치 ${NEARBY_KM}km 이내에 개설된 조인방을 보여드려요.`, 'success');
           },
           (err) => {
             locBtn.disabled = false;
