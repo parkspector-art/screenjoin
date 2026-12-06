@@ -10,3 +10,6 @@ local.properties
 
 # 모든 빌드가 같은 서명을 쓰도록 고정한 디버그 서명 키 (새 APK를 기존 앱 위에 덮어 설치하려면 필요)
 !app/signing/screenjoin-debug.jks
+
+# 파이썬 설치 파일은 저장소에 올리지 않음
+*.whl
