@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.07-b';
+    const APP_VERSION = '2026.12.07-d';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -5587,6 +5587,10 @@
 
     // 내 정보 > 내 활동지역 접기/펼치기 (지역을 고른 뒤엔 '선택됨' 한 줄로 접힘)
     let profileRegionOpen = false;
+    // 마이페이지 닉네임 중복확인 결과 (확인한 닉네임과 지금 칸의 닉네임이 같을 때만 유효)
+    let profileNickCheck = { key: '', ok: false, message: '' };
+    // 저장 전 입력 중인 닉네임 (state.user.nickname 은 저장된 닉네임 그대로 둠)
+    let profileDraftNick = null;
     function renderProfileView(container) {
       const u = state.user;
       const isVip = u.role === 'vip';
@@ -5673,13 +5677,19 @@
 
                   <div>
                     <label for="profile-nickname-input" class="block text-xs font-bold text-[#1E3D7A] mb-1.5">닉네임</label>
-                    <input
-                      id="profile-nickname-input"
-                      type="text"
-                      value="${escapeHTML(u.nickname || '')}"
-                      placeholder="닉네임을 입력하세요"
-                      class="w-full rounded-2xl border border-[#DCE6F7] bg-[#F8FAFC] px-4 py-3 text-sm font-bold text-[#11264D] focus:outline-none focus:border-[#5E8BE6] focus:bg-white transition"
-                    />
+                    <div class="flex gap-2">
+                      <input
+                        id="profile-nickname-input"
+                        type="text"
+                        maxlength="12"
+                        autocomplete="off"
+                        value="${escapeHTML(profileDraftNick && profileDraftNick.uid === u.id ? profileDraftNick.nick : (u.nickname || ''))}"
+                        placeholder="닉네임을 입력하세요"
+                        class="flex-1 min-w-0 rounded-2xl border border-[#DCE6F7] bg-[#F8FAFC] px-4 py-3 text-sm font-bold text-[#11264D] focus:outline-none focus:border-[#5E8BE6] focus:bg-white transition"
+                      />
+                      <button id="profile-nick-check-btn" type="button" class="shrink-0 px-3.5 rounded-2xl bg-skyacc-500 hover:bg-skyacc-600 text-white text-xs font-extrabold whitespace-nowrap">중복확인</button>
+                    </div>
+                    <div id="profile-nick-feedback" class="mt-1.5 text-xs font-bold ${profileNickCheck.ok ? 'text-emerald-600' : 'text-rose-500'}">${escapeHTML(profileNickCheck.key && profileNickCheck.key === nicknameKey(profileDraftNick && profileDraftNick.uid === u.id ? profileDraftNick.nick : (u.nickname || '')) ? profileNickCheck.message : '')}</div>
                   </div>
                   ${u.email ? `<div class="-mt-2 text-xs font-bold text-slate-500">이메일 · ${escapeHTML(u.email)}</div>` : ''}
 
@@ -5881,16 +5891,68 @@
         });
       }
 
+      const savedNickKey = nicknameKey(state.user.nickname);
       const syncDraftFromDom = () => {
         const nickEl = container.querySelector('#profile-nickname-input');
         const scoreEl = container.querySelector('#profile-avg-score');
         const screenEl = container.querySelector('#profile-preferred-screen');
         const bioEl = container.querySelector('#profile-bio-input');
-        if (nickEl) state.user.nickname = nickEl.value;
+        if (nickEl) profileDraftNick = { uid: state.user.id, nick: nickEl.value };
         if (scoreEl) state.user.avgScore = scoreEl.value;
         if (screenEl) state.user.preferredScreen = screenEl.value;
         if (bioEl) state.user.bio = bioEl.value;
       };
+
+      // 닉네임 중복확인
+      const nickInputEl = container.querySelector('#profile-nickname-input');
+      const nickCheckBtn = container.querySelector('#profile-nick-check-btn');
+      const nickFeedback = container.querySelector('#profile-nick-feedback');
+      const setNickFeedback = (msg, ok) => {
+        if (!nickFeedback) return;
+        nickFeedback.textContent = msg || '';
+        nickFeedback.className = 'mt-1.5 text-xs font-bold ' + (ok ? 'text-emerald-600' : 'text-rose-500');
+      };
+      if (nickInputEl) nickInputEl.addEventListener('input', () => {
+        const typed = nickInputEl.value.trim();
+        if (nicknameKey(typed) === profileNickCheck.key) {
+          setNickFeedback(profileNickCheck.message, profileNickCheck.ok);
+        } else if (savedNickKey && nicknameKey(typed) !== savedNickKey) {
+          setNickFeedback('닉네임을 바꾸려면 중복확인을 눌러 주세요.', false);
+        } else {
+          setNickFeedback('', true);
+        }
+      });
+      if (nickCheckBtn && nickInputEl) nickCheckBtn.addEventListener('click', async () => {
+        const nick = nickInputEl.value.trim();
+        const key = nicknameKey(nick);
+        let ok = false;
+        let message = nicknameFormatError(nick);
+        if (!message && key === savedNickKey) {
+          message = '지금 쓰고 있는 닉네임입니다.';
+        } else if (!message) {
+          const myKey = String(state.user.email || '').toLowerCase() || state.user.phone;
+          const takenLocal = Object.entries(state.accounts || {}).some(([k, a]) =>
+            k !== myKey && a && nicknameKey(a.nickname) === key
+          ) || (state.rooms || []).some(r =>
+            (r.participants || []).some(p => p && p.id !== state.user.id && nicknameKey(p.name) === key)
+          );
+          if (takenLocal) {
+            message = '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.';
+          } else {
+            nickCheckBtn.disabled = true;
+            nickCheckBtn.textContent = '확인 중…';
+            const status = await cloudNicknameStatus(nick);
+            nickCheckBtn.disabled = false;
+            nickCheckBtn.textContent = '중복확인';
+            if (status === 'taken') message = '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.';
+            else if (status === 'error') message = '닉네임을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 눌러 주세요.';
+            else { ok = true; message = '사용 가능한 닉네임입니다! 저장할 때 비밀번호를 한 번 더 확인합니다.'; }
+          }
+        }
+        profileNickCheck = { key, ok, message };
+        if (nicknameKey(nickInputEl.value.trim()) === key) setNickFeedback(message, ok);
+        showToast(ok ? '사용 가능한 닉네임입니다!' : message, ok ? 'success' : 'error');
+      });
 
       const regionToggle = container.querySelector('#profile-region-toggle');
       const regionBody = container.querySelector('#profile-region-body');
@@ -5975,7 +6037,8 @@
             return;
           }
 
-          const nickChanged = nicknameKey(nick) !== nicknameKey(state.user.nickname);
+          const prevNick = state.user.nickname;
+          const nickChanged = nicknameKey(nick) !== nicknameKey(prevNick);
           if (nickChanged) {
             const formatError = nicknameFormatError(nick);
             if (formatError) {
@@ -5987,6 +6050,12 @@
             );
             if (usedInRooms) {
               showToast('이미 사용 중인 닉네임입니다.', 'error');
+              return;
+            }
+            if (!(profileNickCheck.ok && profileNickCheck.key === nicknameKey(nick))) {
+              setNickFeedback('닉네임을 바꾸려면 중복확인을 먼저 눌러 주세요.', false);
+              showToast('닉네임을 바꾸려면 중복확인을 먼저 눌러 주세요.', 'error');
+              if (nickInputEl) nickInputEl.focus();
               return;
             }
           }
@@ -6019,6 +6088,15 @@
             newPassword = pwNew;
           }
 
+          // 닉네임을 바꿀 때는 중복확인 후 비밀번호로 본인 확인
+          if (nickChanged) {
+            const verified = await confirmPasswordForNickname(nick);
+            if (!verified) {
+              showToast('비밀번호 확인이 끝나지 않아 닉네임을 바꾸지 않았습니다.', 'error');
+              return;
+            }
+          }
+
           if (newPassword && fbAuth) {
             saveProfileBtn.disabled = true;
             const pwRes = await cloudChangePassword(pwCur, newPassword);
@@ -6029,7 +6107,6 @@
             }
           }
 
-          const prevNick = state.user.nickname;
           const prevUser = JSON.parse(JSON.stringify(state.user));
           const regionsNow = [...(state.user.preferredRegions || [])];
 
@@ -6069,6 +6146,8 @@
             }
           }
           if (nickChanged) cloudReleaseNickname(prevNick);
+          profileDraftNick = null;
+          profileNickCheck = { key: '', ok: false, message: '' };
 
           if (regionsNow.length > 0) {
             state.createDraft.region = regionsNow[0];
@@ -7462,6 +7541,65 @@
       const credential = firebase.auth.EmailAuthProvider.credential(user.email, password);
       await user.reauthenticateWithCredential(credential);
       return user;
+    }
+
+    // 닉네임 변경 전 비밀번호 확인 창. 맞으면 true, 취소하거나 닫으면 false
+    function confirmPasswordForNickname(newNick) {
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
+        openModal(`
+          <div class="p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-extrabold text-navy-900">비밀번호 확인</h3>
+              <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">닉네임을 <b class="text-navy-900">${escapeHTML(newNick)}</b>(으)로 바꾸려면 본인 확인을 위해 현재 비밀번호를 입력해 주세요.</p>
+            <form id="nick-pw-form" class="space-y-2.5">
+              <input id="nick-pw-input" type="password" autocomplete="current-password" placeholder="현재 비밀번호" class="w-full rounded-xl border border-navy-200 px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" data-close-modal class="py-2.5 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold">취소</button>
+                <button id="nick-pw-submit-btn" type="submit" class="py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">확인</button>
+              </div>
+            </form>
+          </div>
+        `, (panel) => {
+          const form = panel.querySelector('#nick-pw-form');
+          const inp = panel.querySelector('#nick-pw-input');
+          const btn = panel.querySelector('#nick-pw-submit-btn');
+          panel.querySelectorAll('[data-close-modal]').forEach(b => b.addEventListener('click', () => finish(false)));
+          setTimeout(() => inp && inp.focus(), 50);
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!inp.value) {
+              showToast('비밀번호를 입력해 주세요.', 'error');
+              return;
+            }
+            btn.disabled = true;
+            let ok = false;
+            let message = '비밀번호가 일치하지 않습니다.';
+            if (fbAuth) {
+              try {
+                await reauthenticate(inp.value);
+                ok = true;
+              } catch (err) {
+                message = authErrorMessage(err, 'reauth');
+              }
+            } else {
+              ok = String(state.user.password || '') === inp.value;
+            }
+            btn.disabled = false;
+            if (!ok) {
+              inp.value = '';
+              inp.focus();
+              showToast(message, 'error');
+              return;
+            }
+            finish(true);
+            closeModal();
+          });
+        });
+      });
     }
 
     async function cloudChangePassword(currentPw, newPw) {
