@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.07-e';
+    const APP_VERSION = '2026.12.07-f';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -387,7 +387,10 @@
       '여성만'
     ];
 
-    const PAYMENT_OPTIONS = ['현장 각자 결제', '방장 일괄결제 후 송금', '게임비 N빵 정산'];
+    const GOLDEN_BELL_PAYMENT = '방장이 골든벨 울린다';
+    const PAYMENT_OPTIONS = ['현장 각자 결제', '방장 일괄결제 후 송금', '게임비 N빵 정산', GOLDEN_BELL_PAYMENT];
+    const isGoldenBell = (room) => (room && room.paymentMethod) === GOLDEN_BELL_PAYMENT;
+    const paymentLabel = (pm) => pm === GOLDEN_BELL_PAYMENT ? `🔔 ${pm}` : pm;
 
     const AGE_OPTIONS = [
       '연령무관',
@@ -2749,7 +2752,7 @@
               ${joined ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-navy-900 text-skyacc-100">참여중</span>` : ''}
             </div>
             <span class="text-xs font-extrabold text-navy-900 tabular-nums">
-              ${room.feePerPerson ? `${Number(room.feePerPerson).toLocaleString()}원` : '별도협의'}
+              ${isGoldenBell(room) ? '<span class="text-amber-600">🔔 골든벨</span>' : (room.feePerPerson ? `${Number(room.feePerPerson).toLocaleString()}원` : '별도협의')}
             </span>
           </div>
 
@@ -4885,7 +4888,7 @@
               <div>
                 <label class="block text-xs font-bold text-navy-900 mb-1">결제 방식</label>
                 <select id="draft-payment" class="w-full rounded-xl border border-navy-100 px-3 py-2 text-xs font-semibold text-navy-900 bg-white">
-                  ${PAYMENT_OPTIONS.map(pm => `<option value="${escapeHTML(pm)}" ${d.paymentMethod === pm ? 'selected' : ''}>${escapeHTML(pm)}</option>`).join('')}
+                  ${PAYMENT_OPTIONS.map(pm => `<option value="${escapeHTML(pm)}" ${d.paymentMethod === pm ? 'selected' : ''}>${escapeHTML(paymentLabel(pm))}</option>`).join('')}
                 </select>
               </div>
             </div>
@@ -6430,7 +6433,9 @@
                   </div>
                   <div>
                     <label class="block font-bold text-navy-900 mb-1">결제 방식</label>
-                    <input id="edit-payment" type="text" value="${escapeHTML(currentRoom.paymentMethod || '')}" class="w-full rounded-xl border border-navy-100 px-3 py-2 font-semibold text-navy-900" />
+                    <select id="edit-payment" class="w-full rounded-xl border border-navy-100 px-3 py-2 font-semibold text-navy-900 bg-white">
+                      ${(PAYMENT_OPTIONS.includes(currentRoom.paymentMethod) || !currentRoom.paymentMethod ? PAYMENT_OPTIONS : [currentRoom.paymentMethod, ...PAYMENT_OPTIONS]).map(pm => `<option value="${escapeHTML(pm)}" ${currentRoom.paymentMethod === pm ? 'selected' : ''}>${escapeHTML(paymentLabel(pm))}</option>`).join('')}
+                    </select>
                   </div>
                 </div>
 
@@ -6598,7 +6603,7 @@
               </div>
               <div class="flex items-center justify-between">
                 <span class="font-bold text-slate-500">예상 게임비 / 결제</span>
-                <span class="font-extrabold text-navy-900">${Number(currentRoom.feePerPerson || 0).toLocaleString()}원 · ${escapeHTML(currentRoom.paymentMethod || '현장 정산')}</span>
+                <span class="font-extrabold text-navy-900">${isGoldenBell(currentRoom) ? '<span class="text-amber-600">🔔 방장이 골든벨 울린다</span> <span class="text-slate-500 font-semibold">(참여자 부담 없음)</span>' : `${Number(currentRoom.feePerPerson || 0).toLocaleString()}원 · ${escapeHTML(currentRoom.paymentMethod || '현장 정산')}`}</span>
               </div>
             </div>
 
