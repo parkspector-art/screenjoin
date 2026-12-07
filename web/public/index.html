@@ -179,7 +179,9 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.07-d';
+    const APP_VERSION = '2026.12.07-e';
+    // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
+    const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -2654,6 +2656,10 @@
       switchTab('feed');
     });
 
+    function canSeePrivateRoomHost(room) {
+      return !room.isPrivate || isUserJoined(room) || isUserHost(room) || unlockedPrivateRooms.has(room.id);
+    }
+
     function renderRoomCard(room, options = {}) {
       const st = getRoomStatus(room);
       const joined = isUserJoined(room);
@@ -2777,12 +2783,24 @@
           ${tagsHtml ? `<div class="flex flex-wrap gap-1 mb-2.5">${tagsHtml}</div>` : ''}
 
           <div class="flex items-center justify-between pt-2 border-t border-navy-100/70 text-[11px]">
-            <div class="flex items-center gap-1.5">
-              <span>${rank.emoji}</span>
-              <span class="font-bold text-navy-900">${escapeHTML(room.hostName)}</span>
-              <span class="px-1.5 py-0.5 rounded bg-navy-50 text-navy-800 font-semibold">${rank.name}</span>
-              <span class="text-slate-500 tabular-nums">${Number(room.hostTemp || 36.5).toFixed(1)}°C</span>
-            </div>
+            ${
+              // 비공개 방은 비밀번호를 맞히고 입장한 뒤에만 방장 정보를 보여 줌
+              options.preview || canSeePrivateRoomHost(room)
+                ? `
+                  <div class="flex items-center gap-1.5">
+                    <span>${rank.emoji}</span>
+                    <span class="font-bold text-navy-900">${escapeHTML(room.hostName)}</span>
+                    <span class="px-1.5 py-0.5 rounded bg-navy-50 text-navy-800 font-semibold">${rank.name}</span>
+                    <span class="text-slate-500 tabular-nums">${Number(room.hostTemp || 36.5).toFixed(1)}°C</span>
+                  </div>
+                `
+                : `
+                  <div class="flex items-center gap-1 text-slate-400 font-semibold">
+                    ${svgIcon('lock', 'w-3 h-3 text-slate-400')}
+                    <span>방장 비공개</span>
+                  </div>
+                `
+            }
             <span class="font-bold text-skyacc-500">${options.preview ? '미리보기' : '상세보기 →'}</span>
           </div>
         </article>
@@ -6257,7 +6275,7 @@
       const room = state.rooms.find(r => r.id === roomId);
       if (!room) return;
 
-      let unlockedPrivate = !room.isPrivate || isUserJoined(room) || isUserHost(room);
+      let unlockedPrivate = canSeePrivateRoomHost(room);
       let isEditingHost = false;
       if (!storeDb) {
         // 예전 방의 매장 주소·전화번호를 찾기 위해 매장 목록을 불러온 뒤 한 번 다시 그림
@@ -6311,6 +6329,7 @@
               e.preventDefault();
               if (await roomPasswordMatches(currentRoom, inp.value)) {
                 unlockedPrivate = true;
+                unlockedPrivateRooms.add(currentRoom.id);
                 showToast('비밀번호가 확인되었습니다.', 'success');
                 renderDetail();
               } else {
