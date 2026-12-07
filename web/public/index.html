@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.06-zi';
+    const APP_VERSION = '2026.12.07-a';
     const STORAGE_KEY = 'screenjoin_app_state_v1';
     const MEMBERS_KEY = 'screenjoin_members_v1';
 
@@ -2381,8 +2381,8 @@
 
     // ===== 방 만들기 '지도에서 검색': 오픈스트리트맵에 내 현재 위치 주변 스크린골프 매장 =====
     // 앱의 전국 매장 목록(stores-kr.json) + 좌표(store-coords.json) 기준. 핀이나 목록에서 골라 방 매장으로 넣음.
-    const NEARBY_STORE_RADII = [1, 3, 5, 10];
-    let nearbyStoreRadius = 10;
+    const NEARBY_STORE_RADII = [1, 3, 5, 10, 20];
+    let nearbyStoreRadius = 20;
     let pickMap = null;
     function openNearbyStoreMapModal(onPickStore) {
       let selectedId = null;
@@ -2399,7 +2399,7 @@
             <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
           </div>
           <div class="flex items-center gap-1.5">
-            <div id="nearby-radius" class="grid grid-cols-4 gap-1.5 flex-1"></div>
+            <div id="nearby-radius" class="grid grid-cols-5 gap-1.5 flex-1"></div>
             <button id="nearby-relocate-btn" type="button" title="내 위치 다시 찾기" class="px-2.5 py-1.5 rounded-lg bg-navy-900 text-white text-[11px] font-bold flex items-center gap-1 shrink-0">${svgIcon('crosshair', 'w-3.5 h-3.5 text-skyacc-400')}<span>내 위치</span></button>
           </div>
           <div class="relative" style="isolation:isolate;z-index:0">
@@ -3418,7 +3418,7 @@
     }
 
     // 매장 좌표 (공공데이터 골프연습장업 좌표 → store-coords.json, { 매장id: [위도, 경도] })
-    const NEARBY_KM = 10;
+    const NEARBY_KM = 20;
     let storeCoords = null;
     let storeCoordsPromise = null;
     function loadStoreCoords() {
