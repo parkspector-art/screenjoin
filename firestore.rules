@@ -147,7 +147,39 @@ service cloud.firestore {
       //  - 관리자는 삭제한 회원을 방에서 뺄 수 있음
       function participantOnlyChange() {
         return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['participants', 'participantUids', 'currentPlayers', 'hostTemp']);
+          .hasOnly(['participants', 'participantUids', 'currentPlayers', 'hostTemp', 'waitlist', 'waitUids']);
+      }
+      //  - 조인대기: 자기 자신만 줄 서기·빼기 (최대 5명)
+      function waitSelfOnly() {
+        let wb = resource.data.get('waitUids', []).toSet();
+        let wa = request.resource.data.get('waitUids', []).toSet();
+        let wbList = resource.data.get('waitlist', []);
+        let waList = request.resource.data.get('waitlist', []);
+        return wa.difference(wb).hasOnly([request.auth.uid])
+          && wb.difference(wa).hasOnly([request.auth.uid])
+          && waList.size() - wbList.size() <= 1
+          && wbList.size() - waList.size() <= 1
+          && waList.size() <= 5;
+      }
+      //  - 참여를 취소하면서 내 자리를 1번 대기자에게 넘겨줌
+      function leaveAndPromoteFirst() {
+        let before = resource.data.get('participantUids', []).toSet();
+        let after = request.resource.data.get('participantUids', []).toSet();
+        let waitBefore = resource.data.get('waitUids', []);
+        let wb = waitBefore.toSet();
+        let wa = request.resource.data.get('waitUids', []).toSet();
+        return waitBefore.size() > 0
+          && request.auth.uid in before
+          && !(request.auth.uid in after)
+          && waitBefore[0] in after
+          && before.difference(after).hasOnly([request.auth.uid])
+          && after.difference(before).hasOnly([waitBefore[0]])
+          && wb.difference(wa).hasOnly([waitBefore[0]])
+          && wa.difference(wb).size() == 0
+          && resource.data.get('waitlist', []).size() - request.resource.data.get('waitlist', []).size() == 1
+          && request.resource.data.get('participants', []).size() == resource.data.get('participants', []).size()
+          && request.resource.data.get('currentPlayers', 1) == resource.data.get('currentPlayers', 1)
+          && request.resource.data.get('hostTemp', 36.5) == resource.data.get('hostTemp', 36.5);
       }
       function onlySelfJoinOrLeave() {
         let before = resource.data.get('participantUids', []).toSet();
@@ -166,7 +198,7 @@ service cloud.firestore {
       allow update: if isVerified() && !isBlocked() && (
         (resource.data.ownerUid == request.auth.uid
           && request.resource.data.ownerUid == resource.data.ownerUid)
-        || (participantOnlyChange() && (onlySelfJoinOrLeave() || isAdmin()))
+        || (participantOnlyChange() && ((onlySelfJoinOrLeave() && waitSelfOnly()) || leaveAndPromoteFirst() || isAdmin()))
       );
       allow delete: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
 

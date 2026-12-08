@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-l';
+    const APP_VERSION = '2026.12.08-m';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -214,6 +214,14 @@
         : [];
       if ('participantUids' in room) room.participantUids = Array.isArray(room.participantUids) ? room.participantUids.filter(x => typeof x === 'string') : [];
       if ('kickedIds' in room) room.kickedIds = Array.isArray(room.kickedIds) ? room.kickedIds.filter(x => typeof x === 'string') : [];
+      if ('waitlist' in room) {
+        room.waitlist = Array.isArray(room.waitlist)
+          ? room.waitlist
+              .filter(w => w && typeof w === 'object' && !Array.isArray(w))
+              .map(w => ({ id: str(w.id), name: str(w.name) || '알 수 없음', temp: num(w.temp, 36.5), uid: str(w.uid), at: num(w.at, 0) }))
+          : [];
+      }
+      if ('waitUids' in room) room.waitUids = Array.isArray(room.waitUids) ? room.waitUids.filter(x => typeof x === 'string') : [];
       return room;
     }
 
@@ -1332,6 +1340,56 @@
     function isUserHost(room) {
       if (!state.user.isLoggedIn) return false;
       return room.hostId === state.user.id;
+    }
+
+    // ── 조인대기 ──
+    // 정원이 찬 방에 순서대로 줄을 서고, 참여자가 취소하면 1번 대기자가 자동으로 참여 확정됨
+    const WAITLIST_MAX = 5;
+    function getWaitlist(room) {
+      return Array.isArray(room && room.waitlist) ? room.waitlist : [];
+    }
+    function myWaitIndex(room) {
+      if (!state.user.isLoggedIn || !room) return -1;
+      return getWaitlist(room).findIndex(w => w && w.id === state.user.id);
+    }
+    function isUserWaiting(room) {
+      return myWaitIndex(room) >= 0;
+    }
+    function openSpotCount(room) {
+      return Math.max(0, Number(room.totalSpots || 0) - Number(room.currentPlayers || 0));
+    }
+    // 대기자가 있으면 빈자리는 대기 순서대로 돌아감
+    function canTakeSpotNow(room) {
+      const st = getRoomStatus(room);
+      if (!st.canJoin) return false;
+      const wl = getWaitlist(room);
+      if (!wl.length) return true;
+      const idx = myWaitIndex(room);
+      if (idx >= 0) return idx < openSpotCount(room);
+      return wl.length < openSpotCount(room);
+    }
+    function waitEntryToParticipant(w) {
+      return { id: w.id, name: w.name, temp: Number(w.temp || 36.5), isHost: false, uid: w.uid || '', fromWaitlist: true };
+    }
+    function syncWaitUids(room) {
+      room.waitUids = getWaitlist(room).map(w => w && w.uid).filter(Boolean);
+    }
+    // 서버를 쓰지 않을 때(체험 모드) 빈자리를 대기자로 채움
+    function promoteWaitersLocal(room, budget) {
+      if (fbAuth) return [];
+      const promoted = [];
+      const wl = getWaitlist(room).slice();
+      while (budget > 0 && wl.length && Number(room.currentPlayers || 1) < Number(room.totalSpots || 0)) {
+        const w = wl.shift();
+        room.participants = room.participants || [];
+        room.participants.push(waitEntryToParticipant(w));
+        room.currentPlayers = Number(room.currentPlayers || 1) + 1;
+        promoted.push(w);
+        budget--;
+      }
+      room.waitlist = wl;
+      syncWaitUids(room);
+      return promoted;
     }
 
     function hasLikedParticipantInRoom(roomId, targetParticipant) {
@@ -2692,6 +2750,8 @@
       } else if (st.isFull) {
         cardStyle = 'bg-sky-50 border-sky-300 hover:border-sky-400';
         statusBadge = `<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-sky-200 text-sky-950">모집 마감</span>`;
+        const wCount = getWaitlist(room).length;
+        if (wCount) statusBadge += ` <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-violet-100 text-violet-800">대기 ${wCount}명</span>`;
       } else if (st.isPrivate) {
         cardStyle = 'bg-red-50 border-red-300 hover:border-red-400';
         statusBadge = `<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-red-600 text-white inline-flex items-center gap-1">${svgIcon('lock', 'w-3 h-3 text-red-100')}비공개</span>`;
@@ -5482,6 +5542,17 @@
       const upcomingRooms = joinedRooms.filter(r => !getRoomStatus(r).isPast).sort((a, b) => teeMs(a) - teeMs(b));
       const pastRooms = joinedRooms.filter(r => getRoomStatus(r).isPast).sort((a, b) => teeMs(b) - teeMs(a));
       const myRooms = upcomingRooms.concat(pastRooms);
+      const waitingRooms = state.rooms.filter(r => !isUserJoined(r) && isUserWaiting(r) && !getRoomStatus(r).isPast).sort((a, b) => teeMs(a) - teeMs(b));
+      const waitCard = (room) => `
+        <div class="rounded-2xl border p-4 shadow-2xs bg-violet-50 border-violet-200 cursor-pointer" data-open-detail="${escapeHTML(room.id)}">
+          <div class="flex items-center gap-1.5 mb-1">
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-600 text-white">조인대기 ${myWaitIndex(room) + 1}번째</span>
+            <span class="text-[11px] font-bold text-slate-500">${escapeHTML(roomAreaLabel(room))} · ${escapeHTML(formatTeeDisplay(room.teeISO))}</span>
+          </div>
+          <h3 class="text-sm font-extrabold text-navy-950 truncate">${escapeHTML(room.title)}</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">${escapeHTML(room.venueName)} · ${room.currentPlayers}/${room.totalSpots}명 · 자리가 나면 자동 참여</p>
+        </div>
+      `;
       const sub = myJoinsSubTab === 'chats' ? 'chats' : 'joins';
       const subTabBtn = (id, label, count) => `
         <button type="button" data-myjoins-sub="${id}" class="flex-1 py-2 rounded-xl text-xs font-extrabold ${sub === id ? 'bg-navy-900 text-white' : 'text-slate-500'}">
@@ -5573,9 +5644,9 @@
             ? pastRooms.map(r => joinCard(r, true)).join('')
             : `<div class="bg-white rounded-2xl border border-navy-100 p-7 text-center"><p class="text-sm font-bold text-navy-900">지난 조인이 없습니다.</p><p class="text-xs text-slate-500 mt-1">티업 시간이 지난 내 방이 여기에 모입니다.</p></div>`);
         } else {
-          body = periodBar + (upcomingRooms.length
+          body = periodBar + waitingRooms.map(waitCard).join('') + (upcomingRooms.length
             ? upcomingRooms.map(r => joinCard(r, false)).join('')
-            : emptyBox('다가오는 조인이 없습니다.', '마음에 드는 스크린 조인방에 신청해 동반자와 채팅해 보세요.', 'myjoins-empty-find-btn', '조인방 둘러보기'));
+            : waitingRooms.length ? '' : emptyBox('다가오는 조인이 없습니다.', '마음에 드는 스크린 조인방에 신청해 동반자와 채팅해 보세요.', 'myjoins-empty-find-btn', '조인방 둘러보기'));
         }
       } else {
         body = upcomingRooms.length
@@ -6291,6 +6362,7 @@
               }
               state.rooms.forEach(r => {
                 r.participants = (r.participants || []).filter(p => p.id !== state.user.id);
+                if (isUserWaiting(r)) { r.waitlist = getWaitlist(r).filter(w => w.id !== state.user.id); syncWaitUids(r); }
               });
               state.user = {
                 isLoggedIn: false,
@@ -6732,6 +6804,33 @@
             }
 
             ${
+              !st.isPast && getWaitlist(currentRoom).length
+                ? `
+            <div class="rounded-2xl bg-violet-50 border border-violet-200 p-3 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-extrabold text-violet-900">조인대기 (${getWaitlist(currentRoom).length}/${WAITLIST_MAX}명)</div>
+                <span class="text-[10px] font-bold text-violet-700">자리가 나면 1번부터 자동 참여</span>
+              </div>
+              ${
+                currentRoom.isPrivate && !joined && !host && !isUserWaiting(currentRoom)
+                  ? ''
+                  : getWaitlist(currentRoom).map((w, wIdx) => {
+                      const isSelf = state.user.isLoggedIn && w.id === state.user.id;
+                      return `
+                        <div class="flex items-center gap-1.5 text-xs py-1.5 px-2.5 rounded-xl bg-white/80">
+                          <span class="w-5 h-5 rounded-full bg-violet-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">${wIdx + 1}</span>
+                          <span class="font-bold text-navy-900 truncate">${escapeHTML(w.name)}</span>
+                          ${isSelf ? `<span class="px-1.5 py-0.5 rounded bg-white text-slate-500 border border-navy-100 text-[10px] font-semibold shrink-0">나</span>` : ''}
+                        </div>
+                      `;
+                    }).join('')
+              }
+            </div>
+                `
+                : ''
+            }
+
+            ${
               host
                 ? `
                   <div class="grid grid-cols-2 gap-2 pt-1">
@@ -6765,6 +6864,12 @@
                       ? `<button type="button" disabled class="py-3 px-3 rounded-xl bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed">지난 티업</button>`
                       : `<button id="cancel-join-btn" type="button" class="py-3 px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-extrabold">조인 취소하기</button>`
                   )
+                  : (!st.isPast && isUserWaiting(currentRoom) && !canTakeSpotNow(currentRoom))
+                  ? `<button id="cancel-wait-btn" type="button" class="py-3 px-3 rounded-xl border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-800 text-xs font-extrabold leading-tight">조인대기 취소<br><span class="text-[10px] font-bold">내 순서 ${myWaitIndex(currentRoom) + 1}번째</span></button>`
+                  : (!st.isPast && !canTakeSpotNow(currentRoom))
+                  ? (getWaitlist(currentRoom).length >= WAITLIST_MAX
+                      ? `<button type="button" disabled class="py-3 px-3 rounded-xl bg-slate-200 text-slate-400 text-xs font-extrabold cursor-not-allowed">대기 마감</button>`
+                      : `<button id="apply-wait-btn" type="button" class="py-3 px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-extrabold shadow-xs leading-tight">조인대기 신청<br><span class="text-[10px] font-bold text-violet-100">현재 대기 ${getWaitlist(currentRoom).length}명</span></button>`)
                   : `<button id="apply-join-btn" type="button" ${!st.canJoin ? 'disabled' : ''} class="py-3 px-3 rounded-xl text-xs font-extrabold ${
                       st.canJoin
                         ? 'bg-skyacc-500 hover:bg-skyacc-400 text-white shadow-xs'
@@ -6825,6 +6930,11 @@
                 showToast('현재 신청할 수 없는 상태입니다.', 'error');
                 return;
               }
+              if (!canTakeSpotNow(currentRoom)) {
+                showToast('조인대기 중인 분이 먼저 참여합니다. 조인대기를 신청해 주세요.', 'error');
+                renderDetail();
+                return;
+              }
               if ((currentRoom.kickedIds || []).includes(state.user.id)) {
                 showToast('방장에 의해 강퇴되어 다시 참여할 수 없습니다.', 'error');
                 return;
@@ -6838,6 +6948,10 @@
                 uid: claudeUid || ''
               });
               currentRoom.currentPlayers = Math.min(currentRoom.totalSpots, Number(currentRoom.currentPlayers || 1) + 1);
+              if (isUserWaiting(currentRoom)) {
+                currentRoom.waitlist = getWaitlist(currentRoom).filter(w => w.id !== state.user.id);
+                syncWaitUids(currentRoom);
+              }
 
               if (!state.chats[currentRoom.id]) state.chats[currentRoom.id] = [];
               state.chats[currentRoom.id].push({
@@ -6870,6 +6984,8 @@
                 p => p.id !== state.user.id && p.name !== state.user.nickname
               );
               currentRoom.currentPlayers = Math.max(1, Number(currentRoom.currentPlayers || 2) - 1);
+              // 서버 사용 시에는 저장할 때 1번 대기자가 자동으로 참여 확정됨
+              promoteWaitersLocal(currentRoom, 1);
 
               if (state.chats[currentRoom.id]) {
                 state.chats[currentRoom.id].push({
@@ -6885,6 +7001,55 @@
               renderAll();
               renderDetail();
               showToast('조인 참여가 취소되었습니다.');
+            });
+          }
+
+          const applyWaitBtn = panel.querySelector('#apply-wait-btn');
+          if (applyWaitBtn) {
+            applyWaitBtn.addEventListener('click', () => {
+              if (!state.user.isLoggedIn) {
+                closeModal();
+                openAuthModal('login');
+                showToast('조인대기 신청을 위해 먼저 로그인해 주세요.');
+                return;
+              }
+              if (getRoomStatus(currentRoom).isPast) {
+                showToast('티업 시간이 지난 방입니다.', 'error');
+                return;
+              }
+              if ((currentRoom.kickedIds || []).includes(state.user.id)) {
+                showToast('방장에 의해 강퇴되어 다시 참여할 수 없습니다.', 'error');
+                return;
+              }
+              if (isUserJoined(currentRoom) || isUserWaiting(currentRoom)) return;
+              if (getWaitlist(currentRoom).length >= WAITLIST_MAX) {
+                showToast(`조인대기는 ${WAITLIST_MAX}명까지만 가능합니다.`, 'error');
+                return;
+              }
+              currentRoom.waitlist = getWaitlist(currentRoom).concat([{
+                id: state.user.id,
+                name: state.user.nickname,
+                temp: state.user.mannerTemp,
+                uid: claudeUid || '',
+                at: Date.now()
+              }]);
+              syncWaitUids(currentRoom);
+              saveState();
+              renderAll();
+              renderDetail();
+              showToast(`조인대기 ${getWaitlist(currentRoom).length}번째로 등록되었습니다. 자리가 나면 자동으로 참여돼요.`, 'success');
+            });
+          }
+
+          const cancelWaitBtn = panel.querySelector('#cancel-wait-btn');
+          if (cancelWaitBtn) {
+            cancelWaitBtn.addEventListener('click', () => {
+              currentRoom.waitlist = getWaitlist(currentRoom).filter(w => w.id !== state.user.id);
+              syncWaitUids(currentRoom);
+              saveState();
+              renderAll();
+              renderDetail();
+              showToast('조인대기를 취소했습니다.');
             });
           }
 
@@ -6923,6 +7088,7 @@
                   currentRoom.participants = (currentRoom.participants || []).filter((_, i) => i !== idx);
                   currentRoom.currentPlayers = Math.max(1, Number(currentRoom.currentPlayers || 2) - 1);
                   currentRoom.kickedIds = [...(currentRoom.kickedIds || []), target.id];
+                  promoteWaitersLocal(currentRoom, 1);
                   if (!state.chats[currentRoom.id]) state.chats[currentRoom.id] = [];
                   state.chats[currentRoom.id].push({
                     id: `msg-${Date.now()}`,
@@ -7738,6 +7904,10 @@
             r.participants = r.participants.filter(p => p.id !== state.user.id);
             r.currentPlayers = Math.max(1, Number(r.currentPlayers || 2) - 1);
           }
+          if (isUserWaiting(r)) {
+            r.waitlist = getWaitlist(r).filter(w => w.id !== state.user.id);
+            syncWaitUids(r);
+          }
         });
         saveState();
         await cloudChain;
@@ -7892,7 +8062,7 @@
     var mainServerRoomIds = new Set();
     var chatUnsubs = {};
     var chatBoxRefresher = null;
-    var ROOM_MERGE_SKIP = ['participants', 'participantUids', 'currentPlayers'];
+    var ROOM_MERGE_SKIP = ['participants', 'participantUids', 'currentPlayers', 'waitlist', 'waitUids'];
 
     function makeUserId(loginId) {
       return loginId ? 'u:' + loginId : 'me-user';
@@ -7968,6 +8138,33 @@
           }
         });
 
+        // 조인대기: 서버 순서를 지키고 내 추가·삭제분만 반영
+        const prevW = (prev && prev.waitlist) || [];
+        const localW = local.waitlist || [];
+        const prevWKeys = new Set(prevW.map(participantKey));
+        const localWKeys = new Set(localW.map(participantKey));
+        let wl = Array.isArray(server.waitlist) ? server.waitlist.slice() : [];
+        let waitChanged = false;
+        prevW.forEach((w) => {
+          const k = participantKey(w);
+          if (!localWKeys.has(k) && wl.some(x => participantKey(x) === k)) {
+            wl = wl.filter(x => participantKey(x) !== k);
+            waitChanged = true;
+          }
+        });
+        localW.forEach((w) => {
+          const k = participantKey(w);
+          if (!prevWKeys.has(k) && !wl.some(x => participantKey(x) === k) && !merged.has(k)) {
+            if (wl.length >= WAITLIST_MAX) {
+              const err = new Error('WAIT_FULL');
+              err.code = 'WAIT_FULL';
+              throw err;
+            }
+            wl.push(w);
+            waitChanged = true;
+          }
+        });
+
         // 확정 인원: 증감분만 반영, 정원 초과 시 거절
         const total = Number(update.totalSpots != null ? update.totalSpots : (server.totalSpots || local.totalSpots || 4));
         const serverCur = Number(server.currentPlayers || 1);
@@ -7978,8 +8175,38 @@
           err.code = 'ROOM_FULL';
           throw err;
         }
-        if (delta !== 0 || serverCur > total) {
-          update.currentPlayers = Math.min(total, Math.max(1, serverCur + delta));
+        let newCur = (delta !== 0 || serverCur > total) ? Math.min(total, Math.max(1, serverCur + delta)) : serverCur;
+
+        // 빈자리 → 1번 대기자부터 자동 참여 확정
+        //  - 방장: 빈자리만큼, 참여를 취소한 회원: 자기 자리 1개만 넘겨줌
+        const myKey = String(state.user.id || '');
+        const iLeft = prevList.some(p => participantKey(p) === myKey) && !localKeys.has(myKey);
+        const isOwner = !!claudeUid && server.ownerUid === claudeUid;
+        const teeMs = new Date(server.teeISO || local.teeISO).getTime();
+        const notPast = Number.isNaN(teeMs) || teeMs >= Date.now();
+        let budget = notPast ? (isOwner ? 99 : (iLeft ? 1 : 0)) : 0;
+        while (budget > 0 && wl.length && newCur < total) {
+          const w = wl[0];
+          const k = participantKey(w);
+          if (!w || !w.uid || merged.has(k) || (server.kickedIds || []).includes(w.id)) {
+            // 참여 확정할 수 없는 대기자는 방장만 정리할 수 있음
+            if (!isOwner) break;
+            wl.shift();
+            waitChanged = true;
+            continue;
+          }
+          wl.shift();
+          merged.set(k, waitEntryToParticipant(w));
+          newCur += 1;
+          budget -= 1;
+          waitChanged = true;
+          participantsChanged = true;
+        }
+
+        if (newCur !== serverCur) update.currentPlayers = newCur;
+        if (waitChanged) {
+          update.waitlist = wl;
+          update.waitUids = wl.map(w => w && w.uid).filter(Boolean);
         }
         if (participantsChanged) {
           const list = Array.from(merged.values());
@@ -8017,8 +8244,11 @@
     function handleRoomSyncError(roomId, err) {
       pendingRoomIds.delete(roomId);
       const full = err && (err.code === 'ROOM_FULL' || err.message === 'ROOM_FULL');
+      const waitFull = err && (err.code === 'WAIT_FULL' || err.message === 'WAIT_FULL');
       showToast(
-        full ? '정원이 마감되어 조인 신청이 반영되지 않았습니다.' : '조인방 변경 내용을 저장하지 못했습니다. 다시 시도해 주세요.',
+        full ? '정원이 마감되어 조인 신청이 반영되지 않았습니다. 조인대기를 신청해 보세요.'
+          : waitFull ? `조인대기가 ${WAITLIST_MAX}명으로 마감되어 반영되지 않았습니다.`
+          : '조인방 변경 내용을 저장하지 못했습니다. 다시 시도해 주세요.',
         'error'
       );
       console.warn('[스크린조인] 조인방 동기화 실패', err);
@@ -8096,10 +8326,66 @@
       }
     }
 
+    // 조인대기 → 참여 확정 알림, 내 차례인데 자리가 비어 있으면 스스로 참여
+    var waitAutoJoinTried = {};
+    function handleWaitlistUpdates(serverRooms, byId) {
+      if (!state.user.isLoggedIn || !claudeUid) return;
+      const me = state.user.id;
+      const promoted = [];
+      const autoJoin = [];
+      serverRooms.forEach((sr) => {
+        const ex = byId.get(sr.id);
+        const wasWaiting = ex && getWaitlist(ex).some(w => w && w.id === me);
+        const nowIn = (sr.participants || []).some(p => p && p.id === me);
+        if (wasWaiting && nowIn) promoted.push(sr);
+        else if (!nowIn && isUserWaiting(sr) && canTakeSpotNow(sr) && !(sr.kickedIds || []).includes(me)) autoJoin.push(sr);
+      });
+      if (!promoted.length && !autoJoin.length) return;
+      setTimeout(() => {
+        promoted.forEach((sr) => {
+          const room = state.rooms.find(r => r.id === sr.id);
+          if (!room) return;
+          if (!state.chats[room.id]) state.chats[room.id] = [];
+          state.chats[room.id].push({
+            id: `msg-${Date.now()}-w`,
+            senderId: 'system',
+            senderName: '시스템',
+            text: `${state.user.nickname}님이 조인대기에서 참여 확정되었습니다.`,
+            time: new Date().toTimeString().slice(0, 5)
+          });
+          showToast(`🎉 조인대기 중이던 '${room.title}' 방에 자리가 나서 참여가 확정되었어요!`, 'success');
+        });
+        autoJoin.forEach((sr) => {
+          const room = state.rooms.find(r => r.id === sr.id);
+          const tryKey = sr.id + ':' + sr.currentPlayers + ':' + sr.totalSpots;
+          if (!room || waitAutoJoinTried[tryKey] || isUserJoined(room) || !canTakeSpotNow(room)) return;
+          waitAutoJoinTried[tryKey] = true;
+          room.participants = (room.participants || []).concat([{
+            id: me, name: state.user.nickname, temp: state.user.mannerTemp, isHost: false, uid: claudeUid || '', fromWaitlist: true
+          }]);
+          room.currentPlayers = Math.min(room.totalSpots, Number(room.currentPlayers || 1) + 1);
+          room.waitlist = getWaitlist(room).filter(w => w.id !== me);
+          syncWaitUids(room);
+          if (!state.chats[room.id]) state.chats[room.id] = [];
+          state.chats[room.id].push({
+            id: `msg-${Date.now()}-w`,
+            senderId: 'system',
+            senderName: '시스템',
+            text: `${state.user.nickname}님이 조인대기에서 참여 확정되었습니다.`,
+            time: new Date().toTimeString().slice(0, 5)
+          });
+          showToast(`🎉 조인대기 중이던 '${room.title}' 방에 자리가 나서 참여가 확정되었어요!`, 'success');
+        });
+        saveState();
+        rerenderAfterCloud();
+      }, 0);
+    }
+
     function applyServerRooms(serverRooms) {
       const serverIds = new Set(serverRooms.map(r => r.id));
       mainServerRoomIds = serverIds;
       const byId = new Map((state.rooms || []).map(r => [r.id, r]));
+      if (roomsReady) handleWaitlistUpdates(serverRooms, new Map(Array.from(byId, ([k, v]) => [k, JSON.parse(JSON.stringify(v))])));
       const next = serverRooms.map((sr) => {
         const clean = JSON.parse(JSON.stringify(sr));
         const ex = byId.get(sr.id);
@@ -9024,7 +9310,14 @@
 
         // 3) 참여 중인 예정된 방에서 빼기
         const joined = await withTimeout(db.collection('rooms').where('participantUids', 'array-contains', uid).get(), 15000);
-        for (const d of joined.docs) {
+        const waiting = await withTimeout(db.collection('rooms').where('waitUids', 'array-contains', uid).get(), 15000).catch(() => ({ docs: [] }));
+        const seenRoomIds = new Set();
+        const targetDocs = joined.docs.concat(waiting.docs).filter((d) => {
+          if (seenRoomIds.has(d.id)) return false;
+          seenRoomIds.add(d.id);
+          return true;
+        });
+        for (const d of targetDocs) {
           const room = normalizeRoom(JSON.parse(JSON.stringify(d.data() || {})), d.id);
           if (!room || getRoomStatus(room).isPast) continue;
           const ref = db.doc('rooms/' + d.id);
@@ -9034,11 +9327,23 @@
             const data = snap.data() || {};
             const list = Array.isArray(data.participants) ? data.participants : [];
             const left = list.filter(p => !(p && p.uid === uid && !p.isHost));
-            if (left.length === list.length) return;
+            const wlist = Array.isArray(data.waitlist) ? data.waitlist : [];
+            const wl = wlist.filter(w => !(w && w.uid === uid));
+            if (left.length === list.length && wl.length === wlist.length) return;
+            let cur = Math.max(1, Number(data.currentPlayers || 2) - (list.length - left.length));
+            // 빈자리는 1번 대기자부터 참여 확정
+            while (left.length < list.length && wl.length && cur < Number(data.totalSpots || 4)) {
+              const w = wl.shift();
+              if (!w || !w.uid || left.some(p => p && p.uid === w.uid)) continue;
+              left.push(waitEntryToParticipant(w));
+              cur += 1;
+            }
             tx.update(ref, {
               participants: left,
               participantUids: left.map(p => p && p.uid).filter(Boolean),
-              currentPlayers: Math.max(1, Number(data.currentPlayers || 2) - (list.length - left.length))
+              currentPlayers: cur,
+              waitlist: wl,
+              waitUids: wl.map(w => w && w.uid).filter(Boolean)
             });
           });
         }
