@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-i';
+    const APP_VERSION = '2026.12.08-j';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -951,14 +951,13 @@
       return matched || '';
     }
 
+    // 매너등급은 한 가지 기준(마이페이지 게이지의 등급 이름)으로 통일
+    // 매너온도 = 36.5 + 좋아요 수 × 0.1 이므로 온도를 좋아요 수로 바꿔 같은 등급표(getGaugeRankInfo)로 정함
+    const RANK_EMOJI = { '고래': '🐋', '상어': '🦈', '참치': '🐟', '고등어': '🐠', '멸치': '🦐', '새우': '🍤' };
     function getRankInfo(temp = 36.5) {
-      const t = Number(temp || 36.5);
-      if (t >= 39.0) return { name: '고래', emoji: '🐋', badgeClass: 'bg-skyacc-100 text-navy-900 border-skyacc-400' };
-      if (t >= 38.0) return { name: '상어', emoji: '🦈', badgeClass: 'bg-navy-100 text-navy-900 border-navy-200' };
-      if (t >= 37.2) return { name: '참치', emoji: '🐟', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
-      if (t >= 36.7) return { name: '고등어', emoji: '🐠', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' };
-      if (t >= 36.2) return { name: '멸치', emoji: '🦐', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
-      return { name: '새우', emoji: '🍤', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200' };
+      const likes = Math.round((Number(temp || 36.5) - 36.5) * 10);
+      const g = getGaugeRankInfo(likes);
+      return { name: g.name, emoji: RANK_EMOJI[g.name] || '', badgeClass: g.badgeClass };
     }
 
     function getGaugeRankInfo(likes = 0) {
@@ -1467,7 +1466,7 @@
       return (state.user.preferredRegions || []).filter(Boolean);
     }
     // 1:1자동: 내 활동지역 + 내 스크린 브랜드 + 내 평균타수 등급 + 매너등급(방장)이 같은 2인 조인방만
-    // 매너등급은 방 카드에 보이는 등급과 같은 기준(getRankInfo, 매너온도)으로 비교
+    // 매너등급은 등급 이름(새우~고래)으로 비교 (방 카드·마이페이지와 같은 등급표)
     // 빠진 조건(활동지역·브랜드·타수)이 있으면 목록 대신 안내를 보여 줌
     function getAutoMatchCriteria() {
       const u = state.user || {};
