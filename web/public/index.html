@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-k';
+    const APP_VERSION = '2026.12.08-l';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -3237,9 +3237,9 @@
           </div>
 
           <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-white border border-navy-100">
-            ${modeTab('mine', '내 활동지역')}
-            ${modeTab('near', '거리순 찾기')}
-            ${modeTab('region', '전체 찾기')}
+            ${modeTab('mine', '내주변')}
+            ${modeTab('near', '거리순')}
+            ${modeTab('region', '전체')}
             ${modeTab('auto', '1:1자동')}
           </div>
 
