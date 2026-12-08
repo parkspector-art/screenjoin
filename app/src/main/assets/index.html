@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-b';
+    const APP_VERSION = '2026.12.08-c';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -1461,13 +1461,18 @@
     }
 
     // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'near' = 거리순 찾기(내 위치에서 가까운 순), 'region' = 전체 찾기(시·도별, 개설된 방 모두). 예전 'available'·'all'은 전체 찾기로
+    // 로그인 전(게스트)에는 활동지역이 없음 → '내 활동지역' 탭에 지역 제한 없이 개설된 방을 모두 보여 줌
+    function isGuestFeed() {
+      return !state.user.isLoggedIn;
+    }
     function getMyRegions() {
+      if (isGuestFeed()) return [];
       return (state.user.preferredRegions || []).filter(Boolean);
     }
     function getFeedMode() {
       if (state.filters.feedMode === 'available' || state.filters.feedMode === 'all') return 'region';
       if (['mine', 'near', 'region'].includes(state.filters.feedMode)) return state.filters.feedMode;
-      return getMyRegions().length ? 'mine' : 'region';
+      return (isGuestFeed() || getMyRegions().length) ? 'mine' : 'region';
     }
 
     function getFilteredRooms() {
@@ -1494,7 +1499,9 @@
             return true;
           }
 
-          if (mode === 'mine') {
+          if (mode === 'mine' && isGuestFeed()) {
+            // 로그인 전: 지역 제한 없음 (개설된 방 모두)
+          } else if (mode === 'mine') {
             // 내 활동지역 중 하나를 골랐으면 그 지역만, 아니면 내 활동지역 전체
             if (myRegions.includes(state.filters.region)) {
               if (room.region !== state.filters.region) return false;
@@ -3139,7 +3146,7 @@
             <button id="near-relocate-btn" type="button" class="px-2.5 py-1.5 rounded-xl bg-navy-900 text-white text-[11px] font-bold shrink-0">${myLocation ? '위치 다시 찾기' : '내 위치 찾기'}</button>
           </div>`;
 
-      const emptyHtml = mode === 'mine'
+      const emptyHtml = mode === 'mine' && !isGuestFeed()
         ? `
           <div class="bg-white rounded-2xl border border-navy-100 p-8 text-center">
             <p class="text-sm font-bold text-navy-900 mb-1">내 활동지역에 개설된 조인방이 없습니다.</p>
@@ -3175,12 +3182,14 @@
               ? `
                 <div>
                   <div class="flex items-center justify-between mb-1.5 px-0.5">
-                    <span class="text-[11px] font-bold text-navy-800">${myRegions.length ? '내 활동지역 매장의 조인방' : '활동지역을 먼저 설정해 주세요'}</span>
-                    <button id="go-profile-regions-btn" type="button" class="text-[11px] font-bold text-skyacc-500 hover:underline">활동지역 설정 →</button>
+                    <span class="text-[11px] font-bold text-navy-800">${isGuestFeed() ? '개설된 모든 조인방' : (myRegions.length ? '내 활동지역 매장의 조인방' : '활동지역을 먼저 설정해 주세요')}</span>
+                    ${isGuestFeed()
+                      ? `<button id="feed-guest-login-btn" type="button" class="text-[11px] font-bold text-skyacc-500 hover:underline">로그인하고 활동지역 설정 →</button>`
+                      : `<button id="go-profile-regions-btn" type="button" class="text-[11px] font-bold text-skyacc-500 hover:underline">활동지역 설정 →</button>`}
                   </div>
-                  <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                  ${isGuestFeed() ? '' : `<div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
                     ${quickRegionChips}
-                  </div>
+                  </div>`}
                 </div>
               `
               : ''
@@ -3246,6 +3255,8 @@
       });
       const goRegionsBtn = container.querySelector('#go-profile-regions-btn');
       if (goRegionsBtn) goRegionsBtn.addEventListener('click', () => switchTab('profile'));
+      const guestLoginBtn = container.querySelector('#feed-guest-login-btn');
+      if (guestLoginBtn) guestLoginBtn.addEventListener('click', () => openAuthModal('login'));
       const emptyShowAllBtn = container.querySelector('#empty-show-all-btn');
       if (emptyShowAllBtn) {
         emptyShowAllBtn.addEventListener('click', () => {
