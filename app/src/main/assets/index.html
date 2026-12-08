@@ -1450,7 +1450,7 @@
       return true;
     }
 
-    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'near' = 지도로 찾기(예전 이름 거리순 찾기, 내 위치에서 가까운 순), 'region' = 전체 찾기(시·도별, 개설된 방 모두). 예전 'available'·'all'은 전체 찾기로
+    // 조인 찾기 보기 방식: 'mine' = 내 활동지역 매장, 'near' = 거리순 찾기(내 위치에서 가까운 순), 'region' = 전체 찾기(시·도별, 개설된 방 모두). 예전 'available'·'all'은 전체 찾기로
     // 로그인 전(게스트)에는 활동지역이 없음 → '내 활동지역' 탭에 지역 제한 없이 개설된 방을 모두 보여 줌
     function isGuestFeed() {
       return !state.user.isLoggedIn;
@@ -3229,7 +3229,7 @@
 
           <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-white border border-navy-100">
             ${modeTab('mine', '내 활동지역')}
-            ${modeTab('near', '지도로 찾기')}
+            ${modeTab('near', '거리순 찾기')}
             ${modeTab('region', '전체 찾기')}
             ${modeTab('auto', '1:1자동')}
           </div>
