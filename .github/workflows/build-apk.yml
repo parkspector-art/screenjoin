@@ -28,12 +28,12 @@ jobs:
           gradle-version: '8.9'
 
       - name: APK 빌드
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
           name: screenjoin-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/release/*.apk
 
       # main 에 합쳐진 최신 APK를 공개 저장소(parkspector-art/screenjoin-apk)의 Releases 에 올림
       # → 누구나 로그인 없이 https://github.com/parkspector-art/screenjoin-apk/releases/latest/download/screenjoin.apk 로 받음
@@ -48,7 +48,7 @@ jobs:
             exit 0
           fi
           VERSION=$(grep -oP "APP_VERSION = '\K[^']+" app/src/main/assets/index.html | head -1)
-          cp app/build/outputs/apk/debug/*.apk screenjoin.apk
+          cp app/build/outputs/apk/release/*.apk screenjoin.apk
           gh release create "build-${GITHUB_RUN_NUMBER}" screenjoin.apk \
             --repo parkspector-art/screenjoin-apk \
             --title "스크린조인 ${VERSION}" \

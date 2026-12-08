@@ -33,7 +33,11 @@ android {
     }
 
     buildTypes {
+        // 휴대폰에 배포하는 APK는 release(디버그 아님)로 만들고, 기존과 같은 키로 서명
+        // → 이미 설치된 앱 위에 그대로 업데이트되고, Play 프로텍트 검사에서 덜 막힘
         release {
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
