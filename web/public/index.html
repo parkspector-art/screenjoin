@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-d';
+    const APP_VERSION = '2026.12.08-e';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -6692,6 +6692,8 @@
                   ? (
                     host
                       ? `<button type="button" disabled class="py-3 px-3 rounded-xl bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed">방장 참여 중</button>`
+                      : st.isPast
+                      ? `<button type="button" disabled class="py-3 px-3 rounded-xl bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed">지난 티업</button>`
                       : `<button id="cancel-join-btn" type="button" class="py-3 px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-extrabold">조인 취소하기</button>`
                   )
                   : `<button id="apply-join-btn" type="button" ${!st.canJoin ? 'disabled' : ''} class="py-3 px-3 rounded-xl text-xs font-extrabold ${
@@ -6787,6 +6789,10 @@
           const cancelJoinBtn = panel.querySelector('#cancel-join-btn');
           if (cancelJoinBtn) {
             cancelJoinBtn.addEventListener('click', () => {
+              if (getRoomStatus(currentRoom).isPast) {
+                showToast('티업 시간이 지난 조인은 취소할 수 없습니다.', 'error');
+                return;
+              }
               if (isUserHost(currentRoom)) {
                 showToast('방장은 조인을 취소할 수 없습니다. 방을 삭제해 주세요.', 'error');
                 return;
