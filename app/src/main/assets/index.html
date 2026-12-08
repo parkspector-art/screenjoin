@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-c';
+    const APP_VERSION = '2026.12.08-d';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -420,45 +420,35 @@
       { id: 'c12', regionGroup: '제주권', name: '핀크스 GC (제주)', par: 72, diff: '상', desc: '제주 자연 지형을 살린 품격 있는 챔피언십 코스' }
     ];
 
+    // 제휴매장: 수원시 판다스크린·호매실점 (2026-12-08 사용자 요청)
     const PARTNER_STORES = [
       {
         id: 'partner-panda',
-        name: '판다스크린 골프',
+        storeId: 'manual-panda1',
+        name: '프렌즈스크린 판다스크린',
         badge: 'PANDA SCREEN GOLF · 제휴 매장',
         region: '수원시',
-        address: '경기 수원시 영통구 광교중앙로248번길 15, 4층',
-        systems: '골프존 투비전NX · 프렌즈스크린',
-        roomsCount: '전석 대형 스크린룸 12실 (단체/커플룸 완비)',
+        address: '경기도 수원시 권선구 금호로 83-8, 1층',
+        systems: '프렌즈스크린',
+        roomsCount: '매장에 문의',
         benefit: '스크린조인 회원 예약 시 18홀 게임비 15% 할인 및 아메리카노 4잔 무료 제공',
-        hours: '연중무휴 09:00 ~ 24:00 (심야 조인 환영)',
-        phone: '031-215-8840',
+        hours: '매장에 문의',
+        phone: '0507-1389-0759',
         themeClass: 'from-emerald-700 via-emerald-600 to-green-500'
       },
       {
-        id: 'partner-nice',
-        name: '나이스스크린 골프',
-        badge: 'NICE SCREEN GOLF · 제휴 매장',
+        id: 'partner-homaesil',
+        storeId: 'manual-homaesil1',
+        name: '프렌즈스크린 호매실점',
+        badge: 'FRIENDS SCREEN · 제휴 매장',
         region: '수원시',
-        address: '경기 수원시 권선구 금곡동 해피라움블루 7층',
-        systems: 'SG골프 · 정밀 스윙 분석 시스템',
-        roomsCount: '독립형 단체룸 9실 · 쾌적한 라운지',
-        benefit: '조인 매칭 인증 시 룸 대여료 면제 및 조인 동반자 음료 서비스 제공',
-        hours: '연중무휴 08:30 ~ 24:00 (평일/주말 조인 환영)',
-        phone: '031-294-4920',
+        address: '경기도 수원시 권선구 호매실로90번길 49, 더원프라자 6층',
+        systems: '프렌즈스크린',
+        roomsCount: '매장에 문의',
+        benefit: '제휴 혜택은 매장에 문의해 주세요',
+        hours: '매장에 문의',
+        phone: '031-295-0725',
         themeClass: 'from-emerald-800 via-emerald-700 to-teal-600'
-      },
-      {
-        id: 'partner-one',
-        name: '원스크린 골프',
-        badge: 'ONE SCREEN GOLF · 제휴 매장',
-        region: '성남시',
-        address: '경기 성남시 분당구 판교역로 230, 3층',
-        systems: '프렌즈스크린 · 골프존',
-        roomsCount: '쾌적한 방음 룸 10실 · 조인 모임 맞춤 룸',
-        benefit: '스크린조인 동반 3~4인 방문 시 음료 1라운드 서비스 및 우선 배정',
-        hours: '연중무휴 09:00 ~ 24:00 (조인·번개 라운딩 환영)',
-        phone: '031-708-7712',
-        themeClass: 'from-green-700 via-emerald-600 to-lime-600'
       }
     ];
 
@@ -627,9 +617,9 @@
         { id: 'dir-suwon-4', name: '영화스크린골프', region: '수원시', gu: '', brand: '골프존', address: '경기도 수원시 장안구 수원천로 368 (평점 4.1 · 문의 031-244-8820)', x: 47, y: 77 },
         { id: 'dir-suwon-5', name: '골프존파크 권선중앙점', region: '수원시', gu: '', brand: '골프존파크', address: '경기도 수원시 권선구 권선로 694 (평점 4.7 · 문의 031-238-0753)', x: 42, y: 82 },
         { id: 'dir-suwon-6', name: '프렌즈스크린 호매실점', region: '수원시', gu: '', brand: '프렌즈스크린', address: '경기도 수원시 권선구 금곡로 205 (평점 4.6 · 문의 031-296-0753)', x: 34, y: 83 },
-        { id: 'dir-suwon-7', name: '나이스스크린 골프', region: '수원시', gu: '', brand: 'SG골프', address: '경기도 수원시 권선구 금곡동 해피라움블루 7층 (제휴 매장 · 문의 031-294-4920)', x: 36, y: 85 },
+        { id: 'dir-suwon-7', name: '나이스스크린 골프', region: '수원시', gu: '', brand: 'SG골프', address: '경기도 수원시 권선구 금곡동 해피라움블루 7층 (문의 031-294-4920)', x: 36, y: 85 },
         { id: 'dir-suwon-8', name: '곡반정스크린골프존', region: '수원시', gu: '', brand: '골프존', address: '경기도 수원시 권선구 곡반정로 152 (평점 4.3 · 문의 031-232-0758)', x: 50, y: 84 },
-        { id: 'dir-suwon-9', name: '판다스크린 골프', region: '수원시', gu: '', brand: '골프존 투비전', address: '경기도 수원시 영통구 광교중앙로248번길 15, 4층 (제휴 매장 · 문의 031-215-8840)', x: 56, y: 73 },
+        { id: 'dir-suwon-9', name: '판다스크린 골프', region: '수원시', gu: '', brand: '골프존 투비전', address: '경기도 수원시 영통구 광교중앙로248번길 15, 4층 (문의 031-215-8840)', x: 56, y: 73 },
         { id: 'dir-suwon-10', name: '골프존파크 영통중심점', region: '수원시', gu: '', brand: '골프존파크', address: '경기도 수원시 영통구 봉영로 1580 (평점 4.8 · 문의 031-205-0753)', x: 58, y: 80 },
         { id: 'dir-suwon-11', name: '프렌즈스크린 망포역점', region: '수원시', gu: '', brand: '프렌즈스크린', address: '경기도 수원시 영통구 영통로 214 (평점 4.5 · 문의 031-206-0755)', x: 55, y: 84 },
         { id: 'dir-suwon-12', name: '광교호수스크린골프', region: '수원시', gu: '', brand: '골프존', address: '경기도 수원시 영통구 센트럴타운로 85 (평점 4.7 · 문의 031-214-0753)', x: 54, y: 75 },
@@ -1100,8 +1090,8 @@
           teeISO: `${tomorrowISO}T14:00:00`,
           region: '수원시',
           venueId: 'partner-panda',
-          venueName: '판다스크린 골프',
-          brand: '골프존 투비전',
+          venueName: '프렌즈스크린 판다스크린',
+          brand: '프렌즈스크린',
           course: '레이크사이드 CC (서코스)',
           totalSpots: 4,
           currentPlayers: 1,
@@ -2851,6 +2841,7 @@
 
     function startPartnerRotation() {
       if (partnerTimer) clearInterval(partnerTimer);
+      if (PARTNER_STORES.length < 2) return;
       partnerTimer = setInterval(() => {
         state.partnerIndex = (state.partnerIndex + 1) % PARTNER_STORES.length;
         const slot = document.getElementById('partner-banner-slot');
@@ -2867,7 +2858,7 @@
         <div id="partner-promo-card" class="rounded-2xl bg-gradient-to-r ${partner.themeClass || 'from-emerald-700 via-emerald-600 to-green-500'} text-white p-3.5 shadow-sm cursor-pointer transition hover:opacity-95">
           <div class="flex items-center justify-between gap-2 mb-1">
             <span class="text-[10px] font-extrabold tracking-wider uppercase px-2 py-0.5 rounded-md bg-white/15 text-emerald-50">${escapeHTML(partner.badge)}</span>
-            <span class="text-[10px] font-bold text-white/80">${(state.partnerIndex % PARTNER_STORES.length) + 1} / ${PARTNER_STORES.length} · 혜택보기 →</span>
+            <span class="text-[10px] font-bold text-white/80">${PARTNER_STORES.length > 1 ? `${(state.partnerIndex % PARTNER_STORES.length) + 1} / ${PARTNER_STORES.length} · ` : ''}혜택보기 →</span>
           </div>
           <div class="flex items-center justify-between gap-2">
             <div class="min-w-0">
