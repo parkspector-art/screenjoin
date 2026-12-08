@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-h';
+    const APP_VERSION = '2026.12.08-k';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -951,14 +951,13 @@
       return matched || '';
     }
 
+    // 매너등급은 '좋아요' 개수 기준 등급 하나로 통일 (화면에 온도·°C는 보이지 않음)
+    // 매너온도 = 36.5 + 좋아요 수 × 0.1 이므로 온도를 좋아요 수로 바꿔 같은 등급표(getGaugeRankInfo)로 정함
+    const RANK_EMOJI = { '고래': '🐋', '상어': '🦈', '참치': '🐟', '고등어': '🐠', '멸치': '🦐', '새우': '🍤' };
     function getRankInfo(temp = 36.5) {
-      const t = Number(temp || 36.5);
-      if (t >= 39.0) return { name: '고래', emoji: '🐋', badgeClass: 'bg-skyacc-100 text-navy-900 border-skyacc-400' };
-      if (t >= 38.0) return { name: '상어', emoji: '🦈', badgeClass: 'bg-navy-100 text-navy-900 border-navy-200' };
-      if (t >= 37.2) return { name: '참치', emoji: '🐟', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
-      if (t >= 36.7) return { name: '고등어', emoji: '🐠', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' };
-      if (t >= 36.2) return { name: '멸치', emoji: '🦐', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' };
-      return { name: '새우', emoji: '🍤', badgeClass: 'bg-rose-50 text-rose-700 border-rose-200' };
+      const likes = Math.round((Number(temp || 36.5) - 36.5) * 10);
+      const g = getGaugeRankInfo(likes);
+      return { name: g.name, emoji: RANK_EMOJI[g.name] || '', badgeClass: g.badgeClass };
     }
 
     function getGaugeRankInfo(likes = 0) {
@@ -1450,9 +1449,9 @@
       if (after === 0) {
         showToast(`${targetParticipant.name}님에게 누른 ${word}를 취소했습니다.`);
       } else if (after === 1) {
-        showToast(`${targetParticipant.name}님에게 좋아요를 보냈습니다! (+0.1°C)`, 'success');
+        showToast(`${targetParticipant.name}님에게 좋아요를 보냈습니다! (좋아요 +1)`, 'success');
       } else {
-        showToast(`${targetParticipant.name}님에게 싫어요를 보냈습니다. (-0.1°C)`);
+        showToast(`${targetParticipant.name}님에게 싫어요를 보냈습니다. (좋아요 -1)`);
       }
       return true;
     }
@@ -1466,7 +1465,8 @@
       if (isGuestFeed()) return [];
       return (state.user.preferredRegions || []).filter(Boolean);
     }
-    // 1:1자동: 내 활동지역 + 내 스크린 브랜드 + 내 평균타수 등급이 같은 2인 조인방만
+    // 1:1자동: 내 활동지역 + 내 스크린 브랜드 + 내 평균타수 등급 + 매너등급(방장)이 같은 2인 조인방만
+    // 매너등급은 등급 이름(새우~고래)으로 비교 (방 카드·마이페이지와 같은 등급표)
     // 빠진 조건(활동지역·브랜드·타수)이 있으면 목록 대신 안내를 보여 줌
     function getAutoMatchCriteria() {
       const u = state.user || {};
@@ -1477,13 +1477,15 @@
       if (!regions.length) missing.push('활동지역');
       if (!brand) missing.push('스크린 브랜드');
       if (!grade) missing.push('평균 타수');
-      return { regions, brand, grade, missing, ready: !isGuestFeed() && !missing.length };
+      const manner = getRankInfo(u.mannerTemp || 36.5).name;
+      return { regions, brand, grade, manner, missing, ready: !isGuestFeed() && !missing.length };
     }
     function roomMatchesAutoMatch(room, c) {
       return Number(room.totalSpots) === 2 &&
         c.regions.includes(room.region) &&
         room.brand === c.brand &&
-        normalizeRoomLevel(room.level) === c.grade;
+        normalizeRoomLevel(room.level) === c.grade &&
+        getRankInfo(room.hostTemp || 36.5).name === c.manner;
     }
     function getFeedMode() {
       if (state.filters.feedMode === 'available' || state.filters.feedMode === 'all') return 'region';
@@ -2686,7 +2688,7 @@
     function renderRoomCard(room, options = {}) {
       const st = getRoomStatus(room);
       const joined = isUserJoined(room);
-      const rank = getRankInfo(room.hostTemp || 38.0);
+      const rank = getRankInfo(room.hostTemp || 36.5);
 
       let cardStyle = 'bg-amber-50 border-amber-300 hover:border-amber-400';
       let statusBadge = `<span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-200 text-amber-950">공개 모집중</span>`;
@@ -2814,7 +2816,6 @@
                     <span>${rank.emoji}</span>
                     <span class="font-bold text-navy-900">${escapeHTML(room.hostName)}</span>
                     <span class="px-1.5 py-0.5 rounded bg-navy-50 text-navy-800 font-semibold">${rank.name}</span>
-                    <span class="text-slate-500 tabular-nums">${Number(room.hostTemp || 36.5).toFixed(1)}°C</span>
                   </div>
                 `
                 : `
@@ -3180,14 +3181,14 @@
         ? `
           <div class="bg-white rounded-2xl border border-navy-100 p-6 text-center">
             <p class="text-sm font-bold text-navy-900 mb-1">1:1자동은 로그인 후 사용할 수 있어요.</p>
-            <p class="text-xs text-slate-500 mb-4">내 활동지역·스크린 브랜드·평균 타수가 같은 2인 조인방만 골라 보여 드려요.</p>
+            <p class="text-xs text-slate-500 mb-4">내 활동지역·스크린 브랜드·평균 타수·매너등급이 같은 2인 조인방만 골라 보여 드려요.</p>
             <button id="auto-login-btn" type="button" class="px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">로그인하기</button>
           </div>`
         : !autoCriteria.ready
           ? `
           <div class="bg-white rounded-2xl border border-navy-100 p-6 text-center">
             <p class="text-sm font-bold text-navy-900 mb-1">마이페이지에서 ${escapeHTML(autoCriteria.missing.join('·'))}을(를) 먼저 설정해 주세요.</p>
-            <p class="text-xs text-slate-500 mb-4">1:1자동은 내 활동지역·스크린 브랜드·평균 타수가 모두 같은 2인 조인방만 보여 드려요.</p>
+            <p class="text-xs text-slate-500 mb-4">1:1자동은 내 활동지역·스크린 브랜드·평균 타수·매너등급이 모두 같은 2인 조인방만 보여 드려요.</p>
             <button id="auto-go-profile-btn" type="button" class="px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">마이페이지로 가기</button>
           </div>`
           : `
@@ -3200,6 +3201,7 @@
               <span class="px-2 py-1 rounded-lg bg-white text-navy-900 text-[11px] font-bold border border-navy-100">📍 ${escapeHTML(autoCriteria.regions.join(', '))}</span>
               <span class="px-2 py-1 rounded-lg bg-white text-navy-900 text-[11px] font-bold border border-navy-100">🖥 ${escapeHTML(autoCriteria.brand)}</span>
               <span class="px-2 py-1 rounded-lg bg-white text-navy-900 text-[11px] font-bold border border-navy-100">⛳ ${escapeHTML(scoreGradeLabel(autoCriteria.grade))}</span>
+              <span class="px-2 py-1 rounded-lg bg-white text-navy-900 text-[11px] font-bold border border-navy-100">${getRankInfo(state.user.mannerTemp || 36.5).emoji} 매너 ${escapeHTML(autoCriteria.manner)}</span>
               <span class="px-2 py-1 rounded-lg bg-white text-navy-900 text-[11px] font-bold border border-navy-100">👥 2인</span>
             </div>
           </div>`;
@@ -5765,7 +5767,7 @@
                         <span class="w-8 h-8 rounded-xl bg-white border border-[#DCE6F7] text-[#11264D] flex items-center justify-center shrink-0 shadow-2xs" title="${escapeHTML(rankInfo.name)} 등급 그림">
                           ${rankInfo.artSvg}
                         </span>
-                        <span class="text-xs font-extrabold text-[#11264D] whitespace-nowrap shrink-0">매너온도 게이지</span>
+                        <span class="text-xs font-extrabold text-[#11264D] whitespace-nowrap shrink-0">매너 등급 게이지</span>
                       </div>
                       <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border whitespace-nowrap shrink-0 ${rankInfo.badgeClass}">${escapeHTML(rankInfo.name)} 등급</span>
                     </div>
@@ -6346,7 +6348,7 @@
         const st = getRoomStatus(currentRoom);
         const joined = isUserJoined(currentRoom);
         const host = isUserHost(currentRoom);
-        const hostRank = getRankInfo(currentRoom.hostTemp || 38.0);
+        const hostRank = getRankInfo(currentRoom.hostTemp || 36.5);
         const [datePart, timePart] = (currentRoom.teeISO || `${formatDateISO(0)}T19:30:00`).split('T');
         const hhmm = (timePart || '19:30').slice(0, 5);
         const currentGender = currentRoom.genderCondition || '성별무관';
@@ -6595,7 +6597,7 @@
                 <span>${hostRank.emoji}</span>
                 <span class="font-bold text-navy-900">방장 ${escapeHTML(currentRoom.hostName)}</span>
                 <span>·</span>
-                <span class="font-semibold text-skyacc-500">${Number(currentRoom.hostTemp || 38.0).toFixed(1)}°C (${hostRank.name})</span>
+                <span class="font-semibold text-skyacc-500">매너 ${hostRank.name} 등급</span>
               </div>
             </div>
 
@@ -6673,7 +6675,7 @@
                 : `
             <div class="rounded-2xl bg-white border border-navy-100 p-3 space-y-2">
               <div class="flex items-center justify-between gap-2">
-                <div class="text-xs font-extrabold text-navy-900">참여자 목록 및 매너온도 (${(currentRoom.participants || []).length}명)</div>
+                <div class="text-xs font-extrabold text-navy-900">참여자 목록 및 매너 등급 (${(currentRoom.participants || []).length}명)</div>
                 ${
                   st.isPast && (joined || host)
                     ? `<span class="text-[10px] font-bold text-skyacc-500">티업 종료 · 동반자 좋아요/싫어요 가능</span>`
@@ -6697,7 +6699,7 @@
                         ${isSelf ? `<span class="px-1.5 py-0.5 rounded bg-white text-slate-500 border border-navy-100 text-[10px] font-semibold shrink-0">나</span>` : ''}
                       </div>
                       <div class="flex items-center gap-2 shrink-0">
-                        <span class="font-bold text-skyacc-500 tabular-nums">${Number(p.temp || 36.5).toFixed(1)}°C (${pRank.name})</span>
+                        <span class="font-bold text-skyacc-500">${pRank.emoji} ${pRank.name}</span>
                         ${
                           canKick
                             ? `<button type="button" data-kick-participant-idx="${pIdx}" class="px-2 py-1 rounded-lg text-[11px] font-extrabold bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 transition">강퇴</button>`
