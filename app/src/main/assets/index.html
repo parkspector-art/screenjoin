@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-a';
+    const APP_VERSION = '2026.12.08-b';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -4704,11 +4704,11 @@
             </div>
 
             <div class="bg-navy-50/80 rounded-xl p-3 border border-navy-100 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-navy-900">공개 / 비공개 설정</span>
-                <div class="inline-flex rounded-xl bg-white p-0.5 border border-navy-100">
-                  <button id="draft-public-btn" type="button" class="px-3 py-1 rounded-lg text-xs font-bold ${!d.isPrivate ? 'bg-navy-900 text-white' : 'text-slate-500'}">공개방</button>
-                  <button id="draft-private-btn" type="button" class="px-3 py-1 rounded-lg text-xs font-bold ${d.isPrivate ? 'bg-red-600 text-white shadow-2xs' : 'text-slate-500 hover:text-red-600'}">비공개</button>
+              <div class="flex flex-nowrap items-center justify-between gap-1.5">
+                <span class="text-xs font-bold text-navy-900 whitespace-nowrap tracking-tight">공개 / 비공개 설정</span>
+                <div class="inline-flex shrink-0 flex-nowrap rounded-xl bg-white p-0.5 border border-navy-100">
+                  <button id="draft-public-btn" type="button" class="px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap ${!d.isPrivate ? 'bg-navy-900 text-white' : 'text-slate-500'}">공개방</button>
+                  <button id="draft-private-btn" type="button" class="px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap ${d.isPrivate ? 'bg-red-600 text-white shadow-2xs' : 'text-slate-500 hover:text-red-600'}">비공개방</button>
                 </div>
               </div>
               ${
