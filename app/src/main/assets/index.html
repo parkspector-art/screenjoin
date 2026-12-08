@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-f';
+    const APP_VERSION = '2026.12.08-g';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -3110,9 +3110,16 @@
       const mode = getFeedMode();
       const myRegions = getMyRegions();
       const regionInMine = myRegions.includes(state.filters.region) ? state.filters.region : 'ALL';
+      // 탭마다 다른 색 (고른 탭은 진하게, 나머지는 연하게)
+      const MODE_TAB_COLORS = {
+        mine:   { on: 'bg-blue-600 text-white border-blue-600 shadow-xs',       off: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100' },
+        near:   { on: 'bg-emerald-600 text-white border-emerald-600 shadow-xs', off: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' },
+        region: { on: 'bg-orange-500 text-white border-orange-500 shadow-xs',   off: 'bg-orange-50 text-orange-700 border-orange-200 hover:bg-orange-100' },
+        auto:   { on: 'bg-rose-500 text-white border-rose-500 shadow-xs',       off: 'bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100' }
+      };
       const modeTab = (key, label) => `
-        <button type="button" data-feed-mode="${key}" class="py-2.5 px-0.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${
-          mode === key ? 'bg-navy-900 text-white shadow-xs' : 'text-navy-900 hover:bg-white'
+        <button type="button" data-feed-mode="${key}" class="py-2.5 px-0.5 rounded-xl border text-xs font-extrabold whitespace-nowrap transition ${
+          mode === key ? MODE_TAB_COLORS[key].on : MODE_TAB_COLORS[key].off
         }">${label}</button>`;
       const quickRegionChips = [
         `<button type="button" data-quick-region="ALL" class="px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition ${
@@ -3220,7 +3227,7 @@
             ${renderPartnerBannerHtml()}
           </div>
 
-          <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-navy-50 border border-navy-100">
+          <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-white border border-navy-100">
             ${modeTab('mine', '내 활동지역')}
             ${modeTab('near', '거리순 찾기')}
             ${modeTab('region', '전체 찾기')}
