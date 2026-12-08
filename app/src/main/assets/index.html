@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.07-f';
+    const APP_VERSION = '2026.12.08-a';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -3110,36 +3110,6 @@
         `)
       ].join('');
 
-      // 내 활동지역 보기: 조인방이 개설된 매장별로 묶기
-      const venueGroups = [];
-      if (mode === 'mine') {
-        const byKey = new Map();
-        filteredRooms.forEach((r) => {
-          const key = r.venueId || ('name:' + (r.venueName || '현장 협의') + '|' + (r.region || ''));
-          if (!byKey.has(key)) {
-            const g = { name: r.venueName || '현장 협의', brand: r.brand || '', region: roomAreaLabel(r) || r.region || '', rooms: [] };
-            byKey.set(key, g);
-            venueGroups.push(g);
-          }
-          byKey.get(key).rooms.push(r);
-        });
-      }
-      const venueGroupsHtml = venueGroups.map(g => {
-        const openCount = g.rooms.filter(r => getRoomStatus(r).canJoin).length;
-        return `
-          <section class="space-y-2">
-            <div class="flex items-center justify-between gap-2 px-1 pt-1">
-              <div class="min-w-0">
-                <div class="text-sm font-extrabold text-navy-900 truncate">${escapeHTML(g.name)}</div>
-                <div class="text-[11px] font-semibold text-slate-500">${escapeHTML(g.region)}${g.brand ? ' · ' + escapeHTML(g.brand) : ''}</div>
-              </div>
-              <span class="shrink-0 px-2.5 py-1 rounded-full bg-skyacc-100/70 border border-skyacc-500/30 text-navy-900 text-[11px] font-bold">조인방 ${g.rooms.length}개${openCount ? ` · 모집중 ${openCount}` : ''}</span>
-            </div>
-            ${g.rooms.map(r => renderRoomCard(r)).join('')}
-          </section>
-        `;
-      }).join('');
-
       // 거리순 찾기
       const nearReady = mode === 'near' && myLocation && storeDb && storeCoords;
       if (mode === 'near') {
@@ -3247,18 +3217,17 @@
 
           </div>
 
+          ${mode === 'mine' ? '' : `
           <div class="flex items-center justify-between px-0.5">
             <div class="text-xs font-bold text-navy-900">
-              ${mode === 'mine'
-                ? `내 활동지역 매장 <span class="text-skyacc-500 font-extrabold">${venueGroups.length}</span>곳 · 조인방 <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`
-                : `${mode === 'region' ? `${escapeHTML(areaFilterLabel() || '전국')} 조인방` : mode === 'near' ? '내 위치에서 가까운 조인방' : '전체 조인방'} <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개`}
+              ${mode === 'region' ? `${escapeHTML(areaFilterLabel() || '전국')} 조인방` : mode === 'near' ? '내 위치에서 가까운 조인방' : '전체 조인방'} <span class="text-skyacc-500 font-extrabold">${filteredRooms.length}</span>개
               ${state.filters.selectedVenueId ? `<span class="ml-1.5 px-2 py-0.5 rounded-full bg-navy-900 text-white text-[10px]">지도 매장 선택됨</span>` : ''}
             </div>
             <button id="reset-filters-btn" type="button" class="text-[11px] font-semibold text-slate-500 hover:text-navy-900 underline">필터 초기화</button>
-          </div>
+          </div>`}
 
           <div id="feed-room-list" class="space-y-3">
-            ${filteredRooms.length ? (mode === 'mine' ? venueGroupsHtml : mode === 'near' ? nearListHtml : filteredRooms.map(r => renderRoomCard(r)).join('')) : emptyHtml}
+            ${filteredRooms.length ? (mode === 'near' ? nearListHtml : filteredRooms.map(r => renderRoomCard(r)).join('')) : emptyHtml}
           </div>
         </div>
       `;
@@ -3363,7 +3332,7 @@
       });
 
 
-      container.querySelector('#reset-filters-btn').addEventListener('click', () => {
+      container.querySelector('#reset-filters-btn')?.addEventListener('click', () => {
         state.filters = {
           region: 'ALL',
           brand: 'ALL',
