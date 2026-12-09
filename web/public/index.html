@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.08-m';
+    const APP_VERSION = '2026.12.09-a';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -4902,7 +4902,7 @@
             <div class="bg-navy-50/70 rounded-2xl p-3 border border-navy-100 space-y-2">
               <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
-                  <label class="text-xs font-bold text-navy-900">스크린골프 매장 선택</label>
+                  <label class="text-xs font-bold text-navy-900">스크린골프 매장 선택 *</label>
                   <button id="draft-recent-store-btn" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white text-navy-900 border border-navy-100 hover:bg-navy-100/50 transition">최근 선택</button>
                 </div>
                 ${d.venueId && String(d.venueId).startsWith('kr-') ? `<button id="draft-clear-store-btn" type="button" class="text-[11px] font-bold text-slate-400 hover:text-rose-500">선택 해제</button>` : ''}
@@ -5253,10 +5253,16 @@
           return;
         }
         const title = (state.createDraft.title || '').trim();
-        const venueName = (state.createDraft.venueName || '').trim() || '현장 협의';
+        const venueName = (state.createDraft.venueName || '').trim();
         const teeISO = combineTeeISO(state.createDraft.teeDate || formatDateISO(0), state.createDraft.teeTime || '19:30');
         if (!title) {
           showToast('조인방 제목을 입력해 주세요.', 'error');
+          return;
+        }
+        if (!venueName) {
+          showToast('스크린골프 매장을 선택하거나 입력해 주세요.', 'error');
+          const vInput = container.querySelector('#draft-screen-golf-search');
+          if (vInput) { vInput.scrollIntoView({ behavior: 'smooth', block: 'center' }); vInput.classList.add('border-rose-400'); vInput.focus(); }
           return;
         }
         if (isTeeBeforeNow(teeISO)) {
