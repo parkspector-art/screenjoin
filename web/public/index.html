@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.09-a';
+    const APP_VERSION = '2026.12.10-a';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -5836,7 +5836,7 @@
                     </div>
                     <div id="profile-nick-feedback" class="mt-1.5 text-xs font-bold ${profileNickCheck.ok ? 'text-emerald-600' : 'text-rose-500'}">${escapeHTML(profileNickCheck.key && profileNickCheck.key === nicknameKey(profileDraftNick && profileDraftNick.uid === u.id ? profileDraftNick.nick : (u.nickname || '')) ? profileNickCheck.message : '')}</div>
                   </div>
-                  ${u.email ? `<div class="-mt-2 text-xs font-bold text-slate-500">이메일 · ${escapeHTML(u.email)}</div>` : ''}
+                  ${u.email ? `<div class="-mt-2 flex items-center gap-2 text-xs font-bold text-slate-500"><span class="min-w-0 truncate">이메일 · ${escapeHTML(u.email)}</span>${fbAuth ? `<button id="profile-email-change-btn" type="button" class="shrink-0 px-2 py-0.5 rounded-lg border border-[#DCE6F7] bg-white text-[11px] font-extrabold text-navy-900 hover:bg-slate-50">변경</button>` : ''}</div>` : ''}
 
                   <div class="rounded-2xl bg-navy-50/90 border border-[#DCE6F7] p-4 space-y-2.5">
                     <div class="flex items-center justify-between gap-1.5">
@@ -6047,6 +6047,10 @@
         if (screenEl) state.user.preferredScreen = screenEl.value;
         if (bioEl) state.user.bio = bioEl.value;
       };
+
+      // 로그인 이메일 변경
+      const emailChangeBtn = container.querySelector('#profile-email-change-btn');
+      if (emailChangeBtn) emailChangeBtn.addEventListener('click', () => openEmailChangeModal());
 
       // 닉네임 중복확인
       const nickInputEl = container.querySelector('#profile-nickname-input');
@@ -7406,6 +7410,16 @@
           console.warn('[스크린조인] 프로필 불러오기 실패', e);
         }
         if (prof && prof.loginId) {
+          const authEmail = String(fbUser.email || '');
+          if (authEmail && String(prof.email || '') !== authEmail) {
+            // 이메일 변경 링크를 누른 뒤 첫 로그인: 프로필의 이메일도 새 주소로 맞춤
+            prof.email = authEmail;
+            try {
+              await cloudDb.doc('users/' + fbUser.uid).update({ email: authEmail, updatedAt: new Date().toISOString() });
+            } catch (e) {
+              console.warn('[스크린조인] 프로필 이메일 갱신 실패', e);
+            }
+          }
           state.user = profileToUser(prof);
         } else {
           // 프로필이 없는 계정(예전 가입 등): 기본 프로필을 만들어 바로 서버에 저장
@@ -7847,6 +7861,79 @@
             finish(true);
             closeModal();
           });
+        });
+      });
+    }
+
+    // 로그인 이메일 변경: 새 주소로 확인 메일을 보내고, 메일의 링크를 누르면 바뀜
+    async function cloudRequestEmailChange(newEmail, password) {
+      try {
+        const user = await reauthenticate(password);
+        if (String(user.email || '').toLowerCase() === newEmail) return { ok: false, message: '지금 쓰는 이메일과 같습니다.' };
+        await user.verifyBeforeUpdateEmail(newEmail);
+        return { ok: true };
+      } catch (err) {
+        console.warn('[스크린조인] 이메일 변경 요청 실패', err);
+        const code = String((err && err.code) || '');
+        if (code.includes('email-already-in-use')) return { ok: false, message: '이미 다른 계정이 쓰는 이메일입니다.' };
+        if (code.includes('invalid-new-email') || code === 'auth/invalid-email') return { ok: false, message: '새 이메일 주소 형식을 확인해 주세요.' };
+        return { ok: false, message: authErrorMessage(err, 'reauth') };
+      }
+    }
+
+    function openEmailChangeModal() {
+      if (!fbAuth || !state.user || !state.user.email) return;
+      openModal(`
+        <div class="p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-navy-900">이메일 변경</h3>
+            <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+          </div>
+          <p class="text-xs text-slate-600 leading-relaxed">지금 이메일: <b class="text-navy-900 break-all">${escapeHTML(state.user.email)}</b><br/>새 이메일로 확인 메일을 보내요. 메일의 링크를 누르면 바뀌고, 그다음부터는 새 이메일로 로그인합니다.</p>
+          <form id="email-change-form" class="space-y-2.5">
+            <input id="email-change-input" type="email" autocomplete="email" placeholder="새 이메일 주소" class="w-full rounded-xl border border-navy-200 px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+            <input id="email-change-pw" type="password" autocomplete="current-password" placeholder="현재 비밀번호" class="w-full rounded-xl border border-navy-200 px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-close-modal class="py-2.5 rounded-xl border border-navy-100 text-navy-900 text-xs font-bold">취소</button>
+              <button id="email-change-submit-btn" type="submit" class="py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">확인 메일 보내기</button>
+            </div>
+          </form>
+        </div>
+      `, (panel) => {
+        const form = panel.querySelector('#email-change-form');
+        const emailInp = panel.querySelector('#email-change-input');
+        const pwInp = panel.querySelector('#email-change-pw');
+        const btn = panel.querySelector('#email-change-submit-btn');
+        setTimeout(() => emailInp && emailInp.focus(), 50);
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const newEmail = String(emailInp.value || '').trim().toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+            showToast('새 이메일 주소 형식을 확인해 주세요.', 'error');
+            emailInp.focus();
+            return;
+          }
+          if (!pwInp.value) {
+            showToast('현재 비밀번호를 입력해 주세요.', 'error');
+            pwInp.focus();
+            return;
+          }
+          btn.disabled = true;
+          const res = await cloudRequestEmailChange(newEmail, pwInp.value);
+          btn.disabled = false;
+          if (!res.ok) {
+            showToast(res.message, 'error');
+            return;
+          }
+          closeModal();
+          openModal(`
+            <div class="p-5 space-y-3">
+              <h3 class="text-base font-extrabold text-navy-900">확인 메일을 보냈어요</h3>
+              <p class="text-xs text-slate-600 leading-relaxed"><b class="text-navy-900 break-all">${escapeHTML(newEmail)}</b> 메일함에서 확인 메일의 링크를 눌러 주세요. 누르면 이메일이 바뀌고 로그아웃될 수 있어요. 그때는 <b class="text-navy-900">새 이메일</b>과 기존 비밀번호로 로그인하면 됩니다.</p>
+              <p class="text-[11px] text-slate-500">메일이 안 보이면 스팸함도 확인해 주세요.</p>
+              <button type="button" data-close-modal class="w-full py-2.5 rounded-xl bg-navy-900 text-white text-xs font-extrabold">확인</button>
+            </div>
+          `);
         });
       });
     }
