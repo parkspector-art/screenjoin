@@ -172,7 +172,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.18-a';
+    const APP_VERSION = '2026.12.25-a';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -2052,6 +2052,158 @@
       return room.region || '';
     }
 
+    // ===== 관리자가 앱에서 추가한 매장 (Firestore appData/customStores) =====
+    // 문서 하나에 { stores: { 매장id: {name,address,phone,sido,sgg,gu,lat,lng,...} } } 로 모아 둠 → 앱을 열 때 읽기 1번.
+    // stores-kr.json / store-coords.json 위에 덧붙이므로 매장 검색·지도·거리순에서 기본 매장과 똑같이 쓰임.
+    let customStores = {};
+    let customStoresStatus = 'loading';
+    let customStoresUnsub = null;
+    let customStoresRetryMs = 3000;
+    let baseStores = null;
+    let baseCoords = null;
+    function makeStoreEntry(id, name, address, phone, sido, sgg, gu) {
+      const region = storeRegionName(sido, sgg);
+      const group = sido === '서울특별시' ? '서울시' : ((SIDO_META[sido] || {}).zone || '수도권');
+      if (region && !ALL_REGIONS.includes(region) && !EXTRA_REGION_GROUPS[region]) {
+        EXTRA_REGION_GROUPS[region] = group === '서울시' ? '수도권' : group;
+      }
+      return {
+        id: 'kr-' + id, name, address, phone: phone || '', sido, sgg, gu: gu || '',
+        region, brand: guessStoreBrand(name),
+        searchText: [name, address, phone, sgg, gu].join(' ').toLowerCase().replace(/\s+/g, '')
+      };
+    }
+    function applyCustomStores() {
+      const ids = Object.keys(customStores);
+      if (storeDb && baseStores) {
+        storeDb.stores = ids.map(id => {
+          const c = customStores[id];
+          return makeStoreEntry(id, c.name, c.address, c.phone, c.sido, c.sgg, c.gu);
+        }).concat(baseStores);
+      }
+      if (storeCoords && baseCoords) {
+        storeCoords = Object.assign({}, baseCoords);
+        ids.forEach(id => { storeCoords[id] = [customStores[id].lat, customStores[id].lng]; });
+      }
+      roomLocCache.clear();
+    }
+    function normalizeCustomStores(raw) {
+      const out = {};
+      Object.keys(raw || {}).forEach(id => {
+        const c = raw[id] || {};
+        const lat = Number(c.lat), lng = Number(c.lng);
+        if (!c.name || !c.address || !SIDO_META[c.sido] || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        out[id] = {
+          name: String(c.name), address: String(c.address), phone: String(c.phone || ''),
+          sido: c.sido, sgg: String(c.sgg || ''), gu: String(c.gu || ''), lat, lng, createdAt: String(c.createdAt || '')
+        };
+      });
+      return out;
+    }
+    function startCustomStoresSubscription() {
+      if (customStoresUnsub || !cloudDb) return;
+      const failed = (err) => {
+        console.warn('[스크린조인] 추가 매장 불러오기 실패', err);
+        customStoresUnsub = null;
+        customStoresStatus = 'error';
+        refreshAdminStores();
+        // 로그인 전환 등으로 끊기면 다시 연결 (계속 실패하면 간격을 늘림)
+        setTimeout(startCustomStoresSubscription, customStoresRetryMs);
+        customStoresRetryMs = Math.min(customStoresRetryMs * 2, 300000);
+      };
+      try {
+        customStoresUnsub = cloudDb.doc('appData/customStores').onSnapshot((snap) => {
+          customStoresRetryMs = 3000;
+          const before = JSON.stringify(customStores);
+          customStores = normalizeCustomStores(snap.exists ? (snap.data() || {}).stores : {});
+          customStoresStatus = 'ready';
+          if (JSON.stringify(customStores) !== before) {
+            applyCustomStores();
+            rerenderAfterCloud();
+          }
+          refreshAdminStores();
+        }, failed);
+      } catch (e) {
+        failed(e);
+      }
+    }
+    // 주소 → 시·도 / 시·군·구 / 구 (stores-kr.json 과 같은 방식으로 나눔). 못 알아보면 null
+    function parseStoreAddress(address) {
+      const t = String(address || '').trim().split(/\s+/).filter(Boolean);
+      if (!t.length) return null;
+      const heads = [['서울', '서울특별시'], ['부산', '부산광역시'], ['대구', '대구광역시'], ['인천', '인천광역시'], ['대전', '대전광역시'],
+        ['울산', '울산광역시'], ['세종', '세종특별자치시'], ['경기도', '경기도'], ['강원', '강원특별자치도'],
+        ['충청북', '충청북도'], ['충북', '충청북도'], ['충청남', '충청남도'], ['충남', '충청남도'],
+        ['전북', '전북특별자치도'], ['전라북', '전북특별자치도'], ['전남', '전남광주통합특별시'], ['전라남', '전남광주통합특별시'],
+        ['경상북', '경상북도'], ['경북', '경상북도'], ['경상남', '경상남도'], ['경남', '경상남도'], ['제주', '제주특별자치도']];
+      let sido = '';
+      let rest = t.slice(1);
+      // '경기 광주시'와 '광주광역시', '제주시 …'(도 이름 생략) 구분
+      if (/^광주(광역시)?$/.test(t[0])) sido = '전남광주통합특별시';
+      else if (t[0] === '경기') sido = '경기도';
+      else if (!/[시군구]$/.test(t[0]) || /(특별시|광역시|자치시)$/.test(t[0]) || /^(서울|부산|대구|인천|대전|울산|세종)시$/.test(t[0])) {
+        const hit = heads.find(([k]) => t[0].startsWith(k));
+        if (hit) sido = hit[1];
+      }
+      if (!sido) {
+        // 시·도 없이 '수원시 권선구 …'로 적은 주소: 그 이름의 시·군·구가 한 곳뿐이면 채움
+        const found = storeDb && /[시군구]$/.test(t[0]) ? [...new Set(storeDb.stores.filter(s => s.sgg === t[0]).map(s => s.sido))] : [];
+        if (found.length !== 1) return null;
+        sido = found[0];
+        rest = t;
+      }
+      if (sido === '세종특별자치시') {
+        if (rest[0] === '세종시') rest = rest.slice(1);
+        return rest.length ? { sido, sgg: '세종시', gu: '', address: [sido].concat(rest).join(' ') } : null;
+      }
+      if (rest.length < 2 || !/^[가-힣]+[시군구]$/.test(rest[0])) return null;
+      let sgg = rest[0];
+      let gu = '';
+      if (sido === '전남광주통합특별시' && /구$/.test(sgg)) sgg = '광주 ' + sgg;
+      else if (/시$/.test(sgg) && /^[가-힣]+구$/.test(rest[1])) gu = rest[1];
+      return { sido, sgg, gu, address: [sido].concat(rest).join(' ') };
+    }
+    // 주소 근처 위치 짐작: 같은 길·같은 동에 있는 기존 매장 좌표를 이용 (외부 주소 검색 서비스 없음)
+    function guessStoreCenter(p) {
+      if (!p || !storeDb || !storeCoords) return null;
+      const roadOf = (a) => {
+        const m = String(a).match(/(?:^|\s)([가-힣A-Za-z0-9·]+?(?:로|길))\s*(\d+)?(?=[\s,(-]|$)/);
+        return m ? { road: m[1], base: m[1].replace(/\d+번?길$/, ''), no: Number(m[2] || 0) } : null;
+      };
+      const dongsOf = (a) => String(a).match(/[가-힣]+\d*(?:동|읍|면|리)(?=[\s,)]|$)/g) || [];
+      const mine = roadOf(p.address);
+      const myDongs = dongsOf(p.address);
+      const area = [];
+      let best = null;
+      storeDb.stores.forEach(s => {
+        if (s.sido !== p.sido || s.sgg !== p.sgg || (p.gu && s.gu !== p.gu)) return;
+        const c = storeCoords[String(s.id).replace(/^kr-/, '')];
+        if (!c) return;
+        area.push(c);
+        const r = roadOf(s.address);
+        let score = 0;
+        if (mine && r) {
+          if (r.road === mine.road) score = 100 - Math.min(40, Math.abs(r.no - mine.no) / 10);
+          else if (r.base === mine.base) score = 50;
+        }
+        if (score < 50 && dongsOf(s.address).some(d => myDongs.includes(d))) score = 40;
+        if (score && (!best || score > best.score)) best = { score, c };
+      });
+      if (!area.length) return null;
+      const mid = (i) => area.map(c => c[i]).sort((a, b) => a - b)[Math.floor(area.length / 2)];
+      const areaCenter = { lat: mid(0), lng: mid(1) };
+      return best
+        ? { lat: best.c[0], lng: best.c[1], zoom: best.score >= 60 ? 17 : 15, areaCenter }
+        : { lat: areaCenter.lat, lng: areaCenter.lng, zoom: 13, areaCenter };
+    }
+    function parseLatLng(text) {
+      const m = String(text || '').match(/-?\d+(?:\.\d+)?/g);
+      if (!m || m.length !== 2) return null;
+      let [lat, lng] = m.map(Number);
+      if (lat > 90) [lat, lng] = [lng, lat];
+      return lat >= 32.5 && lat <= 39 && lng >= 124 && lng <= 132 ? { lat, lng } : null;
+    }
+
     let storeDb = null;
     let storeDbPromise = null;
     function loadStoreDb() {
@@ -2062,19 +2214,11 @@
         .then(data => {
           const sidos = (data && data.sidos) || [];
           const stores = ((data && data.stores) || []).map(([id, name, address, phone, si, sgg, gu]) => {
-            const sido = sidos[si] || '';
-            const region = storeRegionName(sido, sgg);
-            const group = sido === '서울특별시' ? '서울시' : ((SIDO_META[sido] || {}).zone || '수도권');
-            if (region && !ALL_REGIONS.includes(region) && !EXTRA_REGION_GROUPS[region]) {
-              EXTRA_REGION_GROUPS[region] = group === '서울시' ? '수도권' : group;
-            }
-            return {
-              id: 'kr-' + id, name, address, phone: phone || '', sido, sgg, gu: gu || '',
-              region, brand: guessStoreBrand(name),
-              searchText: [name, address, phone, sgg, gu].join(' ').toLowerCase().replace(/\s+/g, '')
-            };
+            return makeStoreEntry(id, name, address, phone, sidos[si] || '', sgg, gu);
           });
           storeDb = { updated: (data && data.updated) || '', sidos, stores };
+          baseStores = stores;
+          applyCustomStores();
           return storeDb;
         })
         .catch(() => {
@@ -3621,7 +3765,7 @@
       if (storeCoordsPromise) return storeCoordsPromise;
       storeCoordsPromise = fetch('store-coords.json', { cache: 'no-cache' })
         .then(r => (r.ok ? r.json() : null))
-        .then(data => { storeCoords = (data && data.coords) || {}; return storeCoords; })
+        .then(data => { baseCoords = storeCoords = (data && data.coords) || {}; applyCustomStores(); return storeCoords; })
         .catch(() => { storeCoordsPromise = null; return {}; });
       return storeCoordsPromise;
     }
@@ -7332,7 +7476,7 @@
     var adminModalOpen = false;
     var adminSearch = '';
     var adminUnsub = null;
-    var adminSubTab = 'members';      // 관리자 탭 안: 'members' 회원관리 / 'joins' 조인 관리
+    var adminSubTab = 'members';      // 관리자 탭 안: 'members' 회원관리 / 'vip' VIP 승인 / 'joins' 조인 관리 / 'stores' 매장 추가
     var adminJoinPeriod = 'open';     // 조인 관리: 'open' 모집중 / 'ended' 종료
     var adminJoinSearch = '';
     var adminRooms = [];
@@ -9260,6 +9404,12 @@
       const vipHtml = `
         <p class="text-[11px] text-slate-500 leading-relaxed">승인하면 그 회원이 바로 VIP 회원으로 바뀝니다.</p>
         <div id="admin-vip-list" class="space-y-1.5">${adminVipListHtml()}</div>`;
+      const storesHtml = `
+        <p class="text-[11px] text-slate-500 leading-relaxed">추가한 매장은 배포 없이 바로 매장 검색, 지도, 거리순에 나옵니다.</p>
+        <button id="admin-store-add" type="button" class="w-full py-3 rounded-xl bg-skyacc-500 hover:bg-skyacc-400 text-white text-xs font-extrabold">+ 새 매장 추가</button>
+        <div id="admin-store-count" class="text-xs font-bold text-navy-900"></div>
+        <input id="admin-store-search" type="text" placeholder="추가한 매장 이름, 주소 검색" class="w-full rounded-xl border border-navy-200 bg-white px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500" />
+        <div id="admin-store-list" class="space-y-1.5"></div>`;
       container.innerHTML = `
         <div class="space-y-3.5 pb-4">
           <div>
@@ -9270,8 +9420,9 @@
             ${subBtn('members', '회원관리')}
             ${subBtn('vip', 'VIP 승인', ` <span id="admin-vip-badge" class="${adminVipPendingCount() ? '' : 'hidden '}ml-0.5 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] tabular-nums">${adminVipPendingCount() || ''}</span>`)}
             ${subBtn('joins', '조인 관리')}
+            ${subBtn('stores', '매장 추가')}
           </div>
-          ${adminSubTab === 'joins' ? joinsHtml : adminSubTab === 'vip' ? vipHtml : membersHtml}
+          ${adminSubTab === 'stores' ? storesHtml : adminSubTab === 'joins' ? joinsHtml : adminSubTab === 'vip' ? vipHtml : membersHtml}
         </div>
       `;
       container.querySelectorAll('[data-admin-sub]').forEach((btn) => {
@@ -9340,7 +9491,256 @@
           if (room) openAdminRoomDeleteConfirm(room);
         });
       }
+      const sList = container.querySelector('#admin-store-list');
+      if (sList) {
+        container.querySelector('#admin-store-add').addEventListener('click', () => openAdminStoreForm());
+        const sInp = container.querySelector('#admin-store-search');
+        sInp.value = adminStoreSearch;
+        sInp.addEventListener('input', (e) => { adminStoreSearch = e.target.value; refreshAdminStores(); });
+        sList.addEventListener('click', (e) => {
+          const edit = e.target.closest('[data-admin-store-edit]');
+          const del = e.target.closest('[data-admin-store-del]');
+          if (edit) openAdminStoreForm(edit.getAttribute('data-admin-store-edit'));
+          else if (del) openAdminStoreDeleteConfirm(del.getAttribute('data-admin-store-del'));
+        });
+      }
       refreshAdminJoins();
+      refreshAdminStores();
+    }
+
+    // ===== 관리자: 매장 추가·수정·삭제 =====
+    var adminStoreSearch = '';
+    var storeFormMap = null;
+
+    function adminStoreListHtml() {
+      const box = (msg) => `<div class="py-8 text-center text-xs text-slate-500 bg-navy-50/50 rounded-2xl border border-navy-100">${msg}</div>`;
+      if (customStoresStatus === 'error') return box('추가한 매장 목록을 불러오지 못했습니다. (Firestore 규칙 배포가 필요할 수 있습니다)');
+      if (customStoresStatus === 'loading') return box('추가한 매장 목록을 불러오는 중입니다.');
+      const q = adminStoreSearch.toLowerCase().replace(/\s+/g, '');
+      const all = Object.keys(customStores).map(id => Object.assign({ id }, customStores[id]))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const rows = all.filter(s => !q || [s.name, s.address, s.phone].join(' ').toLowerCase().replace(/\s+/g, '').includes(q));
+      if (!rows.length) return box(all.length ? '검색 결과가 없습니다.' : '아직 추가한 매장이 없습니다.');
+      return rows.map(s => `
+        <div class="p-3 rounded-2xl border border-navy-100 bg-white flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-navy-950 break-words">${escapeHTML(s.name)}</div>
+            <div class="text-[11px] text-slate-500 break-words mt-0.5">${escapeHTML(s.address)}</div>
+            <div class="text-[11px] font-bold mt-0.5 ${s.phone ? 'text-navy-800' : 'text-slate-400'}">☎ ${escapeHTML(s.phone || '전화번호 없음')}</div>
+          </div>
+          <div class="flex gap-1 shrink-0">
+            <button type="button" data-admin-store-edit="${escapeHTML(s.id)}" class="px-2 py-1 rounded-lg bg-navy-50 hover:bg-navy-100 text-navy-900 text-[10px] font-bold border border-navy-100">수정</button>
+            <button type="button" data-admin-store-del="${escapeHTML(s.id)}" class="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 text-[10px] font-bold border border-red-200">삭제</button>
+          </div>
+        </div>`).join('');
+    }
+
+    function refreshAdminStores() {
+      if (state.activeTab !== 'admin' || adminSubTab !== 'stores') return;
+      const list = document.getElementById('admin-store-list');
+      if (list) list.innerHTML = adminStoreListHtml();
+      const cnt = document.getElementById('admin-store-count');
+      if (cnt) cnt.textContent = customStoresStatus === 'ready' ? `추가한 매장 ${Object.keys(customStores).length}곳` : '';
+    }
+
+    function adminStoreErrorText(err) {
+      const code = String((err && err.code) || '');
+      return code.includes('permission') ? 'Firestore 규칙 배포가 필요합니다.' : '인터넷 연결을 확인하고 다시 시도해 주세요.';
+    }
+
+    function openAdminStoreDeleteConfirm(id) {
+      const s = customStores[id];
+      if (!isAdminSession() || !cloudDb || !s) return;
+      openConfirm({
+        title: '매장 삭제',
+        message: `'${s.name}'을(를) 매장 목록에서 삭제할까요? 이 매장으로 이미 만든 조인방은 남지만, 지도와 거리순에는 나오지 않게 됩니다.`,
+        confirmText: '삭제',
+        danger: true,
+        onConfirm: async () => {
+          try {
+            await withTimeout(cloudDb.doc('appData/customStores').set({
+              stores: { [id]: firebase.firestore.FieldValue.delete() }, updatedAt: new Date().toISOString()
+            }, { merge: true }), 10000);
+            showToast('매장을 삭제했습니다.', 'success');
+          } catch (err) {
+            console.warn('[스크린조인] 매장 삭제 실패', err);
+            showToast('매장을 삭제하지 못했습니다. ' + adminStoreErrorText(err), 'error');
+          }
+        }
+      });
+    }
+
+    function openAdminStoreForm(editId) {
+      if (!isAdminSession() || !cloudDb) return;
+      const old = editId ? customStores[editId] : null;
+      if (editId && !old) return;
+      // 저장이 늦어져 다시 눌러도 같은 매장이 두 번 생기지 않게 id 는 창을 열 때 한 번만 정함
+      const id = editId || ('adm-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+      let pin = old ? { lat: old.lat, lng: old.lng } : null;
+      let marker = null;
+      const inputCls = 'w-full rounded-xl border border-navy-200 bg-navy-50/40 px-3.5 py-2.5 text-xs font-bold text-navy-900 focus:outline-none focus:border-skyacc-500 focus:bg-white';
+      openModal(`
+        <div class="p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-navy-900">${old ? '매장 수정' : '새 매장 추가'}</h3>
+            <button type="button" data-close-modal class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">${svgIcon('close', 'w-5 h-5')}</button>
+          </div>
+          <div>
+            <label for="store-form-name" class="block text-[11px] font-bold text-navy-900 mb-1">매장 이름</label>
+            <input id="store-form-name" type="text" maxlength="60" autocomplete="off" placeholder="예: 프렌즈스크린 ○○점" class="${inputCls}" />
+          </div>
+          <div>
+            <label for="store-form-address" class="block text-[11px] font-bold text-navy-900 mb-1">주소</label>
+            <input id="store-form-address" type="text" maxlength="150" autocomplete="off" placeholder="예: 경기도 수원시 권선구 금호로 83-8, 1층" class="${inputCls}" />
+            <div id="store-form-area" class="text-[11px] font-bold mt-1 px-0.5"></div>
+          </div>
+          <div>
+            <label for="store-form-phone" class="block text-[11px] font-bold text-navy-900 mb-1">전화번호 <span class="text-slate-400">(선택)</span></label>
+            <input id="store-form-phone" type="tel" maxlength="20" autocomplete="off" placeholder="예: 031-000-0000" class="${inputCls}" />
+          </div>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[11px] font-bold text-navy-900">지도에서 매장 위치를 눌러 주세요</div>
+              <div class="flex gap-1 shrink-0">
+                <button id="store-form-goto" type="button" class="px-2 py-1 rounded-lg bg-navy-50 border border-navy-100 text-navy-900 text-[10px] font-bold">주소 근처로</button>
+                <button id="store-form-me" type="button" class="px-2 py-1 rounded-lg bg-navy-50 border border-navy-100 text-navy-900 text-[10px] font-bold">내 위치로</button>
+              </div>
+            </div>
+            <div class="relative" style="isolation:isolate;z-index:0">
+              <div id="store-form-map" class="w-full h-64 rounded-2xl border border-navy-200 overflow-hidden bg-navy-50 z-0"></div>
+              <div id="store-form-map-msg" class="absolute inset-0 flex items-center justify-center text-xs text-slate-500 pointer-events-none text-center px-6">지도를 불러오는 중…</div>
+            </div>
+            <input id="store-form-coords" type="text" autocomplete="off" placeholder="또는 좌표 붙여넣기 (예: 37.2577, 126.9634)" class="${inputCls}" />
+            <div id="store-form-pin" class="text-[11px] font-bold px-0.5"></div>
+          </div>
+          <div id="store-form-error" class="hidden rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] font-bold text-red-600"></div>
+          <button id="store-form-save" type="button" class="w-full py-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold disabled:opacity-40">${old ? '저장하기' : '매장 추가하기'}</button>
+        </div>`);
+
+      const panel = document.getElementById('modal-panel');
+      const q = (sel) => panel.querySelector(sel);
+      const mapEl = q('#store-form-map');
+      const nameEl = q('#store-form-name');
+      const addrEl = q('#store-form-address');
+      const phoneEl = q('#store-form-phone');
+      const coordsEl = q('#store-form-coords');
+      const saveBtn = q('#store-form-save');
+      const errEl = q('#store-form-error');
+      if (old) { nameEl.value = old.name; addrEl.value = old.address; phoneEl.value = old.phone; }
+
+      const showError = (msg) => {
+        errEl.textContent = msg || '';
+        errEl.classList.toggle('hidden', !msg);
+        if (msg) errEl.scrollIntoView({ block: 'nearest' });
+      };
+      const drawArea = () => {
+        const el = q('#store-form-area');
+        const p = parseStoreAddress(addrEl.value);
+        el.className = 'text-[11px] font-bold mt-1 px-0.5 ' + (p ? 'text-skyacc-500' : 'text-slate-400');
+        el.textContent = p ? '✓ 지역: ' + storeAreaLabel(p) : (addrEl.value.trim() ? '시·도와 시·군·구부터 적어 주세요. (예: 경기도 수원시 …)' : '');
+      };
+      const drawPin = () => {
+        const el = q('#store-form-pin');
+        el.className = 'text-[11px] font-bold px-0.5 ' + (pin ? 'text-skyacc-500' : 'text-slate-400');
+        el.textContent = pin ? `✓ 위치 선택됨 (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}) · 다시 누르면 바뀝니다` : '아직 위치를 고르지 않았습니다.';
+        if (!storeFormMap || !window.L) return;
+        if (!pin) { if (marker) { marker.remove(); marker = null; } return; }
+        if (marker) { marker.setLatLng([pin.lat, pin.lng]); return; }
+        marker = L.marker([pin.lat, pin.lng], {
+          icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 28], html: '<svg viewBox="0 0 24 24" width="28" height="28"><path d="M12 0C7 0 3 4 3 9c0 6.5 9 15 9 15s9-8.5 9-15c0-5-4-9-9-9z" fill="#e11d48" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="9" r="3.2" fill="#fff"/></svg>' })
+        }).addTo(storeFormMap);
+      };
+      const setPin = (lat, lng) => {
+        pin = { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+        showError('');
+        drawPin();
+      };
+      const gotoAddress = (quiet) => {
+        const c = guessStoreCenter(parseStoreAddress(addrEl.value));
+        if (c && storeFormMap) storeFormMap.setView([c.lat, c.lng], c.zoom);
+        else if (!quiet) showToast('주소 근처를 찾지 못했습니다. 지도를 직접 움직여 주세요.', 'info');
+      };
+
+      addrEl.addEventListener('input', drawArea);
+      addrEl.addEventListener('change', () => { if (!pin) gotoAddress(true); });
+      q('#store-form-goto').addEventListener('click', () => gotoAddress(false));
+      q('#store-form-me').addEventListener('click', () => requestMyLocation((ok) => {
+        if (ok && mapEl.isConnected && storeFormMap) storeFormMap.setView([myLocation.lat, myLocation.lng], 17);
+      }));
+      coordsEl.addEventListener('input', () => {
+        const c = parseLatLng(coordsEl.value);
+        if (!c) return;
+        setPin(c.lat, c.lng);
+        if (storeFormMap) storeFormMap.setView([c.lat, c.lng], 17);
+      });
+
+      const save = async (rec) => {
+        saveBtn.disabled = true;
+        saveBtn.textContent = '저장 중…';
+        try {
+          await withTimeout(cloudDb.doc('appData/customStores').set({ stores: { [id]: rec }, updatedAt: rec.updatedAt }, { merge: true }), 10000);
+          if (mapEl.isConnected) closeModal();
+          showToast(old ? '매장을 수정했습니다.' : '매장을 추가했습니다. 바로 검색과 지도에 나옵니다.', 'success');
+        } catch (err) {
+          console.warn('[스크린조인] 매장 저장 실패', err);
+          showError('매장을 저장하지 못했습니다. ' + adminStoreErrorText(err));
+          saveBtn.disabled = false;
+          saveBtn.textContent = old ? '저장하기' : '매장 추가하기';
+        }
+      };
+      saveBtn.addEventListener('click', () => {
+        showError('');
+        const name = nameEl.value.trim().replace(/\s+/g, ' ');
+        const phone = phoneEl.value.trim();
+        const p = parseStoreAddress(addrEl.value);
+        if (!storeDb || !storeCoords) return showError('매장 목록을 불러오는 중입니다. 잠시 후 다시 눌러 주세요.');
+        if (!name) return showError('매장 이름을 입력해 주세요.');
+        if (!p) return showError("주소를 '경기도 수원시 권선구 금호로 83-8'처럼 시·도부터 입력해 주세요.");
+        if (phone && !/^[0-9][0-9-]{6,14}$/.test(phone)) return showError('전화번호는 숫자와 - 만 입력해 주세요.');
+        if (coordsEl.value.trim() && !parseLatLng(coordsEl.value)) return showError("좌표는 '37.2577, 126.9634'처럼 입력하거나 비워 주세요.");
+        if (!pin) return showError('지도에서 매장 위치를 눌러 주세요.');
+
+        const now = new Date().toISOString();
+        const rec = {
+          name, address: p.address, phone, sido: p.sido, sgg: p.sgg, gu: p.gu, lat: pin.lat, lng: pin.lng,
+          createdAt: (old && old.createdAt) || now, updatedAt: now
+        };
+        // 실수 확인: 이미 있는 매장, 주소와 동떨어진 위치
+        const squash = (v) => String(v).split(/[,(]/)[0].replace(/\s+/g, '');
+        const same = storeDb.stores.find(s => s.id !== 'kr-' + id && s.sido === p.sido && s.sgg === p.sgg
+          && (s.name.replace(/\s+/g, '') === name.replace(/\s+/g, '') || squash(s.address) === squash(p.address)));
+        const guess = guessStoreCenter(p);
+        const km = guess ? distanceKm(guess.areaCenter.lat, guess.areaCenter.lng, pin.lat, pin.lng) : 0;
+        const warn = [
+          same ? `이미 '${same.name}' (${same.address}) 매장이 있습니다.` : '',
+          km > 50 ? `고른 위치가 주소 지역에서 약 ${Math.round(km)}km 떨어져 있습니다.` : ''
+        ].filter(Boolean);
+        if (!warn.length) { save(rec); return; }
+        openConfirm({ title: '한 번 더 확인해 주세요', message: warn.join(' ') + ' 그래도 저장할까요?', confirmText: '저장', onConfirm: () => save(rec) });
+      });
+
+      drawArea();
+      drawPin();
+      Promise.all([loadLeaflet(), loadStoreDb(), loadStoreCoords()]).then(([L]) => {
+        if (!mapEl.isConnected) return;
+        if (storeFormMap) { try { storeFormMap.remove(); } catch (e) { /* 무시 */ } }
+        const start = pin || myLocation || { lat: 37.5665, lng: 126.9780 };
+        storeFormMap = L.map(mapEl, { zoomControl: true, attributionControl: true }).setView([start.lat, start.lng], pin ? 17 : 13);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+        }).addTo(storeFormMap);
+        storeFormMap.on('click', (e) => { coordsEl.value = ''; setPin(e.latlng.lat, e.latlng.lng); });
+        const msg = q('#store-form-map-msg');
+        if (msg) msg.remove();
+        drawArea();
+        drawPin();
+        if (!pin && addrEl.value.trim()) gotoAddress(true);
+        setTimeout(() => { try { storeFormMap.invalidateSize(); } catch (e) { /* 무시 */ } }, 150);
+      }).catch(() => {
+        const msg = q('#store-form-map-msg');
+        if (msg) msg.textContent = '지도를 불러오지 못했어요. 아래에 좌표를 붙여넣어도 됩니다.';
+      });
     }
 
     function openAdminRoomDeleteConfirm(room) {
@@ -9723,6 +10123,7 @@
         await switchCloudUser(fbUser, { loadProfile: !fbUser.isAnonymous });
         if (cloudReadyResolve) cloudReadyResolve();
         startRoomsSubscription();
+        startCustomStoresSubscription();
         renderAll();
       } catch (e) {
         // Firebase 연결 실패 시 로컬 저장만 사용
