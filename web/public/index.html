@@ -179,7 +179,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '2026.12.25-a';
+    const APP_VERSION = '2026.12.27-a';
     // 이번 접속에서 비밀번호를 맞힌 비공개 방 (방장 정보를 보여 줌)
     const unlockedPrivateRooms = new Set();
     const STORAGE_KEY = 'screenjoin_app_state_v1';
@@ -4093,11 +4093,27 @@
         myVipUnsubs.push(cloudDb.doc('users/' + uid).onSnapshot((snap) => {
           if (uid !== claudeUid || !snap.exists || !state.user.isLoggedIn) return;
           const d = snap.data() || {};
+          if (profileLoadPending === uid) {
+            // 서버 프로필을 아직 못 읽은 상태: 이 기기의 예전 정보 대신 서버 정보로 채움
+            if (!d.loginId) return;
+            profileLoadPending = '';
+            state.user = profileToUser({ ...d, role: d.role === 'vip' ? 'vip' : 'member' });
+            saveState();
+            rerenderAfterCloud();
+            return;
+          }
+          // 다른 기기에서 바꾼 닉네임·이메일을 반영 (예전 값이 서버에 다시 저장되지 않게)
+          const saving = !!(snap.metadata && snap.metadata.hasPendingWrites);
+          const nickname = (!saving && String(d.nickname || '')) || state.user.nickname;
+          const email = (!saving && String(d.email || '')) || state.user.email;
+          const idChanged = nickname !== state.user.nickname || email !== state.user.email;
           const role = d.role === 'vip' ? 'vip' : 'member';
           const vipPlan = String(d.vipPlan || '');
           const vipExpiresAt = String(d.vipExpiresAt || '');
-          if (state.user.role === role && (state.user.vipPlan || '') === vipPlan && (state.user.vipExpiresAt || '') === vipExpiresAt) return;
+          if (!idChanged && state.user.role === role && (state.user.vipPlan || '') === vipPlan && (state.user.vipExpiresAt || '') === vipExpiresAt) return;
           const becameVip = role === 'vip' && state.user.role !== 'vip';
+          state.user.nickname = nickname;
+          state.user.email = email;
           state.user.role = role;
           state.user.vipPlan = vipPlan;
           state.user.vipExpiresAt = vipExpiresAt;
@@ -7478,6 +7494,7 @@
     var isAppAdmin = false;
     var cloudChain = Promise.resolve();
     var lastSyncedMember = '';
+    var profileLoadPending = '';      // 서버 프로필을 아직 못 읽은 회원 uid (읽기 전에는 서버에 저장하지 않음)
     var adminRows = [];
     var adminStatus = 'loading';
     var adminModalOpen = false;
@@ -7524,7 +7541,7 @@
     // 로그인한 회원의 프로필을 users/{uid} 에 저장
     function maybeSyncCloud(u) {
       try {
-        if (!cloudDb || !claudeUid || !u || !u.loginId || !isMemberSession()) return;
+        if (!cloudDb || !claudeUid || !u || !u.loginId || !isMemberSession() || profileLoadPending === claudeUid) return;
         const rec = memberRecordFromUser(u);
         const sig = claudeUid + JSON.stringify(rec);
         if (sig === lastSyncedMember) return;
@@ -7550,7 +7567,7 @@
     // 지금 프로필을 서버에 저장하고, 서버가 받았는지 확인 (10초 안에 응답 없으면 실패로 봄)
     async function saveProfileNow() {
       try {
-        if (!cloudDb || !claudeUid || !isMemberSession() || !state.user.loginId) return false;
+        if (!cloudDb || !claudeUid || !isMemberSession() || !state.user.loginId || profileLoadPending === claudeUid) return false;
         const rec = memberRecordFromUser(state.user);
         const ref = cloudDb.doc('users/' + claudeUid);
         lastSyncedMember = claudeUid + JSON.stringify(rec);
@@ -7646,6 +7663,7 @@
     async function switchCloudUser(fbUser, opts = {}) {
       claudeUid = fbUser ? fbUser.uid : null;
       lastSyncedMember = '';
+      profileLoadPending = opts.loadProfile && fbUser ? fbUser.uid : '';
       isAppAdmin = false;
       stopAdminSubscription();
       resetChatSubscriptions();
@@ -7665,10 +7683,13 @@
       }
       if (opts.loadProfile) {
         let prof = null;
+        let loadFailed = false;
         try {
           const snap = await cloudDb.doc('users/' + fbUser.uid).get();
           prof = snap.exists ? snap.data() : null;
+          if (claudeUid === fbUser.uid) profileLoadPending = '';
         } catch (e) {
+          loadFailed = true;
           console.warn('[스크린조인] 프로필 불러오기 실패', e);
         }
         if (prof && prof.loginId) {
@@ -7683,6 +7704,15 @@
             }
           }
           state.user = profileToUser(prof);
+        } else if (loadFailed) {
+          // 못 읽었을 뿐 프로필은 있을 수 있음: 서버 정보를 덮어쓰지 않고 화면에만 임시로 표시
+          if (!state.user.isLoggedIn) {
+            const mailId = String(fbUser.email || '').split('@')[0];
+            state.user = profileToUser({ loginId: mailId, nickname: mailId, email: String(fbUser.email || '') });
+          }
+          // 실시간 구독을 다시 걸어, 연결되면 서버 프로필로 채움
+          stopMyVipSubscription();
+          startMyVipSubscription();
         } else {
           // 프로필이 없는 계정(예전 가입 등): 기본 프로필을 만들어 바로 서버에 저장
           const loginId = String(fbUser.email || '').split('@')[0];
@@ -9235,6 +9265,14 @@
       }
     }
 
+    // 신청 때 적힌 닉네임·이메일 대신 회원관리와 같은 현재 회원 정보를 사용 (탈퇴한 회원만 신청 때 정보)
+    function adminVipMemberInfo(req) {
+      const m = adminRows.find(r => r.key === req.uid);
+      return m
+        ? { nickname: m.nickname, contact: m.email || m.phone, role: m.role }
+        : { nickname: req.nickname, contact: req.email || req.phone, role: '' };
+    }
+
     function adminVipPendingCount() {
       return adminVipRequests.filter(r => r.status === 'pending').length;
     }
@@ -9255,17 +9293,17 @@
             : r.status === 'cancelled'
               ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500">VIP 취소</span>'
               : '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500">거절</span>';
-        const member = adminRows.find(m => m.key === r.uid);
-        const nowVip = member ? member.role === 'vip' : r.status === 'approved';
+        const info = adminVipMemberInfo(r);
+        const nowVip = info.role ? info.role === 'vip' : r.status === 'approved';
         return `
           <div class="flex items-center justify-between gap-2 p-3 rounded-2xl border ${r.status === 'pending' ? 'border-amber-200 bg-amber-50/40' : 'border-navy-100 bg-white'}">
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
                 ${badge}
-                <span class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(r.nickname || '(닉네임 없음)')}</span>
+                <span class="text-xs font-extrabold text-navy-950 truncate">${escapeHTML(info.nickname || '(닉네임 없음)')}</span>
                 <span class="text-[10px] font-bold text-navy-700 shrink-0">${planText(r.plan)}</span>
               </div>
-              <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(r.email || r.phone || '-')}</div>
+              <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHTML(info.contact || '-')}</div>
               <div class="text-[10px] text-slate-400 tabular-nums">신청 ${escapeHTML(r.requestedAt ? localDateText(r.requestedAt) : '-')}${r.decidedAt ? ` · 처리 ${escapeHTML(localDateText(r.decidedAt))}` : ''}</div>
             </div>
             ${r.status === 'pending' ? `
@@ -9299,6 +9337,7 @@
       if (!isAdminSession() || !cloudDb || !isAppAdmin) return;
       const req = adminVipRequests.find(r => r.uid === uid);
       if (!req || req.status !== 'pending') return;
+      const name = adminVipMemberInfo(req).nickname || '회원';
       const now = new Date();
       try {
         const batch = cloudDb.batch();
@@ -9319,7 +9358,7 @@
         }
         batch.update(cloudDb.doc('vipRequests/' + uid), { status: approve ? 'approved' : 'rejected', decidedAt: now.toISOString() });
         await withTimeout(batch.commit(), 10000);
-        showToast(approve ? `${req.nickname || '회원'}님을 VIP로 승인했습니다.` : `${req.nickname || '회원'}님의 VIP 신청을 거절했습니다.`, approve ? 'success' : 'info');
+        showToast(approve ? `${name}님을 VIP로 승인했습니다.` : `${name}님의 VIP 신청을 거절했습니다.`, approve ? 'success' : 'info');
       } catch (err) {
         console.warn('[스크린조인] VIP 신청 처리 실패', err);
         showToast('처리하지 못했습니다. ' + (String((err && err.code) || '').includes('permission') ? 'Firestore 규칙 배포가 필요합니다.' : '잠시 후 다시 시도해 주세요.'), 'error');
@@ -9475,11 +9514,12 @@
           const uid = btn.getAttribute(ok ? 'data-vip-approve' : 'data-vip-reject');
           const req = adminVipRequests.find(r => r.uid === uid);
           if (!req) return;
+          const name = adminVipMemberInfo(req).nickname || '회원';
           openConfirm({
             title: ok ? 'VIP 승인' : 'VIP 신청 거절',
             message: ok
-              ? `${req.nickname || '회원'}님을 VIP 회원으로 승인할까요?`
-              : `${req.nickname || '회원'}님의 VIP 신청을 거절할까요?`,
+              ? `${name}님을 VIP 회원으로 승인할까요?`
+              : `${name}님의 VIP 신청을 거절할까요?`,
             confirmText: ok ? '승인' : '거절',
             danger: !ok,
             onConfirm: () => {
